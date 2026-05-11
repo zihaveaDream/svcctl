@@ -32,8 +32,30 @@ func TestRead_MinimalConfigUsesDefaults(t *testing.T) {
 
 	assert.Equal(t, 2*time.Second, cfg.RefreshInterval, "default refresh_interval")
 	assert.Equal(t, 5, cfg.LogPreviewLines, "default log_preview_lines")
+	assert.True(t, cfg.ShowUnregistered, "default show_unregistered")
+	assert.NotEmpty(t, cfg.ScanDirs, "default scan_dirs populated")
+	assert.Contains(t, cfg.ScanDirs, "/Library/LaunchAgents", "default scan_dirs contains global LaunchAgents")
+	assert.NotEmpty(t, cfg.ExcludePrefixes, "default exclude_prefixes populated")
+	assert.Contains(t, cfg.ExcludePrefixes, "com.apple.")
 	require.Len(t, cfg.Services, 1)
 	assert.Equal(t, "com.r3d.only", cfg.Services[0].Label)
+}
+
+func TestRead_ExplicitScanAndExcludeOverrideDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	src := &Config{
+		ScanDirs:         []string{"/tmp/agents"},
+		ExcludePrefixes:  []string{"net.example."},
+		ShowUnregistered: false,
+	}
+	require.NoError(t, Write(path, src))
+
+	cfg, err := Read(path)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/tmp/agents"}, cfg.ScanDirs)
+	assert.Equal(t, []string{"net.example."}, cfg.ExcludePrefixes)
+	assert.False(t, cfg.ShowUnregistered)
 }
 
 func TestRead_BadIntervalReturnsError(t *testing.T) {
@@ -60,8 +82,11 @@ func TestWrite_RoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "config.toml")
 
 	src := &Config{
-		RefreshInterval: 4 * time.Second,
-		LogPreviewLines: 7,
+		RefreshInterval:  4 * time.Second,
+		LogPreviewLines:  7,
+		ScanDirs:         []string{"/a", "/b"},
+		ExcludePrefixes:  []string{"net.example.", "io.foo."},
+		ShowUnregistered: false,
 		Services: []Service{
 			{Label: "com.r3d.foo", Display: "Foo", Ports: []int{1, 2}, Proxy: "p", ConfigPath: "/x"},
 		},
@@ -72,6 +97,9 @@ func TestWrite_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, src.RefreshInterval, got.RefreshInterval)
 	assert.Equal(t, src.LogPreviewLines, got.LogPreviewLines)
+	assert.Equal(t, src.ScanDirs, got.ScanDirs)
+	assert.Equal(t, src.ExcludePrefixes, got.ExcludePrefixes)
+	assert.Equal(t, src.ShowUnregistered, got.ShowUnregistered)
 	assert.Equal(t, src.Services, got.Services)
 }
 

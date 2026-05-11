@@ -16,6 +16,16 @@ const (
 	defaultLogPreviewLines = 5
 )
 
+var defaultExcludePrefixes = []string{
+	"com.apple.",
+	"com.google.",
+	"com.adobe.",
+	"com.microsoft.",
+	"com.oracle.",
+	"com.docker.",
+	"homebrew.mxcl.",
+}
+
 type Service struct {
 	Label      string `toml:"label"`
 	Display    string `toml:"display"`
@@ -25,15 +35,21 @@ type Service struct {
 }
 
 type Config struct {
-	RefreshInterval time.Duration
-	LogPreviewLines int
-	Services        []Service
+	RefreshInterval  time.Duration
+	LogPreviewLines  int
+	ScanDirs         []string
+	ExcludePrefixes  []string
+	ShowUnregistered bool
+	Services         []Service
 }
 
 type rawConfig struct {
-	RefreshInterval string    `toml:"refresh_interval"`
-	LogPreviewLines int       `toml:"log_preview_lines"`
-	Services        []Service `toml:"service"`
+	RefreshInterval  string    `toml:"refresh_interval"`
+	LogPreviewLines  int       `toml:"log_preview_lines"`
+	ScanDirs         []string  `toml:"scan_dirs"`
+	ExcludePrefixes  []string  `toml:"exclude_prefixes"`
+	ShowUnregistered *bool     `toml:"show_unregistered"`
+	Services         []Service `toml:"service"`
 }
 
 func Read(path string) (*Config, error) {
@@ -43,9 +59,12 @@ func Read(path string) (*Config, error) {
 	}
 
 	cfg := &Config{
-		RefreshInterval: defaultRefreshInterval,
-		LogPreviewLines: defaultLogPreviewLines,
-		Services:        raw.Services,
+		RefreshInterval:  defaultRefreshInterval,
+		LogPreviewLines:  defaultLogPreviewLines,
+		ScanDirs:         raw.ScanDirs,
+		ExcludePrefixes:  raw.ExcludePrefixes,
+		ShowUnregistered: true,
+		Services:         raw.Services,
 	}
 
 	if raw.RefreshInterval != "" {
@@ -58,7 +77,28 @@ func Read(path string) (*Config, error) {
 	if raw.LogPreviewLines > 0 {
 		cfg.LogPreviewLines = raw.LogPreviewLines
 	}
+	if raw.ShowUnregistered != nil {
+		cfg.ShowUnregistered = *raw.ShowUnregistered
+	}
+	applyDefaults(cfg)
 	return cfg, nil
+}
+
+// applyDefaults populates zero-valued scan/exclude fields with sane defaults.
+func applyDefaults(cfg *Config) {
+	if len(cfg.ScanDirs) == 0 {
+		if home, err := os.UserHomeDir(); err == nil {
+			cfg.ScanDirs = []string{
+				filepath.Join(home, "Library", "LaunchAgents"),
+				"/Library/LaunchAgents",
+			}
+		} else {
+			cfg.ScanDirs = []string{"/Library/LaunchAgents"}
+		}
+	}
+	if len(cfg.ExcludePrefixes) == 0 {
+		cfg.ExcludePrefixes = append([]string(nil), defaultExcludePrefixes...)
+	}
 }
 
 func isNotExist(err error) bool {
@@ -79,9 +119,13 @@ func Write(path string, cfg *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	showUnreg := cfg.ShowUnregistered
 	raw := rawConfig{
-		LogPreviewLines: cfg.LogPreviewLines,
-		Services:        cfg.Services,
+		LogPreviewLines:  cfg.LogPreviewLines,
+		ScanDirs:         cfg.ScanDirs,
+		ExcludePrefixes:  cfg.ExcludePrefixes,
+		ShowUnregistered: &showUnreg,
+		Services:         cfg.Services,
 	}
 	if cfg.RefreshInterval > 0 {
 		raw.RefreshInterval = cfg.RefreshInterval.String()
