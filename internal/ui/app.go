@@ -112,6 +112,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if a.mode == ModeHelp {
+			a.mode = ModeMain
+			return a, nil
+		}
 		if a.mode == ModeLogs {
 			switch m.String() {
 			case "q", "esc":
@@ -242,6 +246,9 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.cmdProbePorts()
 		case "t":
 			return a, a.cmdCurlTest()
+		case "?":
+			a.mode = ModeHelp
+			return a, nil
 		}
 	}
 	return a, nil
@@ -388,6 +395,9 @@ func reloadConfigCmd(a *App) tea.Cmd {
 }
 
 func (a *App) View() string {
+	if a.mode == ModeHelp {
+		return a.renderHelp()
+	}
 	if a.mode == ModeLogs {
 		return a.renderLogs()
 	}
