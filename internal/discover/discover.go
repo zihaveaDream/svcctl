@@ -1,6 +1,8 @@
 package discover
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,13 +23,14 @@ type Service struct {
 	Ports      []int
 	Proxy      string
 	PlistPath  string
+	Registered bool   // label is present in config.Services
 	Missing    bool   // config entry exists but plist absent
 	LoadError  string // plist parse failed
 }
 
-// Scan returns all plists in dir whose filename starts with prefix and ends with .plist.
-// Files that fail to parse are returned with LoadError captured (best-effort).
-func Scan(dir, prefix string) ([]*Plist, error) {
+// Scan returns all *.plist files in dir, parsed best-effort.
+// Files that fail to parse are returned with LoadError captured.
+func Scan(dir string) ([]*Plist, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -35,13 +38,14 @@ func Scan(dir, prefix string) ([]*Plist, error) {
 	var out []*Plist
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".plist") {
+		if !strings.HasSuffix(name, ".plist") {
 			continue
 		}
-		p, err := ParsePlist(filepath.Join(dir, name))
+		full := filepath.Join(dir, name)
+		p, err := ParsePlist(full)
 		if err != nil {
 			out = append(out, &Plist{
-				Source: filepath.Join(dir, name),
+				Source: full,
 				Label:  "", // unknown
 			})
 			continue
@@ -51,13 +55,42 @@ func Scan(dir, prefix string) ([]*Plist, error) {
 	return out, nil
 }
 
+// ScanAll scans each directory and aggregates results.
+// Missing directories are skipped silently; other read errors propagate.
+func ScanAll(dirs []string) ([]*Plist, error) {
+	var out []*Plist
+	for _, d := range dirs {
+		ps, err := Scan(d)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, ps...)
+	}
+	return out, nil
+}
+
 // Merge combines scanned plists with config entries. Config metadata
 // (display/ports/proxy/config_path) overrides plist-derived values.
+// Plist-only entries matching cfg.ExcludePrefixes are dropped; entries
+// explicitly registered in cfg.Services are always kept.
 func Merge(plists []*Plist, cfg *config.Config) []*Service {
+	registered := map[string]bool{}
+	if cfg != nil {
+		for _, c := range cfg.Services {
+			registered[c.Label] = true
+		}
+	}
+
 	byLabel := map[string]*Service{}
 
 	for _, p := range plists {
 		if p.Label == "" {
+			continue
+		}
+		if !registered[p.Label] && hasExcludedPrefix(p.Label, cfg) {
 			continue
 		}
 		s := &Service{
@@ -100,11 +133,24 @@ func Merge(plists []*Plist, cfg *config.Config) []*Service {
 
 	out := make([]*Service, 0, len(byLabel))
 	for _, s := range byLabel {
+		s.Registered = registered[s.Label]
 		out = append(out, s)
 	}
 	// Stable order: alphabetical by display
 	sortByDisplay(out)
 	return out
+}
+
+func hasExcludedPrefix(label string, cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, pfx := range cfg.ExcludePrefixes {
+		if pfx != "" && strings.HasPrefix(label, pfx) {
+			return true
+		}
+	}
+	return false
 }
 
 func autoDisplay(label string) string {
