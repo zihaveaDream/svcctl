@@ -44,13 +44,17 @@ type App struct {
 }
 
 func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, services []*discover.Service) *App {
-	return &App{
+	a := &App{
 		cfg:        cfg,
 		cfgPath:    cfgPath,
 		controller: controller,
 		services:   services,
 		statuses:   map[string]*launchd.Status{},
 	}
+	if a.cfg.RefreshInterval == 0 {
+		a.cfg.RefreshInterval = 2 * time.Second
+	}
+	return a
 }
 
 func (a *App) Init() tea.Cmd {
