@@ -166,6 +166,5 @@ func lipglossJoin(a, b string) string {
 	return a + "\n" + b
 }
 
-func (a *App) renderList() string      { return "list-stub" }
 func (a *App) renderDetail() string    { return "detail-stub" }
 func (a *App) renderStatusBar() string { return "bar-stub" }
