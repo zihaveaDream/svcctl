@@ -139,9 +139,61 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				a.selected--
 			}
 			return a, nil
+		case "S":
+			return a, a.cmdStart()
+		case "s":
+			return a, a.cmdStop()
+		case "r":
+			return a, a.cmdRestart()
 		}
 	}
 	return a, nil
+}
+
+func (a *App) cmdStart() tea.Cmd {
+	s := a.current()
+	if s == nil || s.PlistPath == "" {
+		return func() tea.Msg { return toastMsg{text: "no plist for service", err: true} }
+	}
+	return func() tea.Msg {
+		if err := a.controller.Start(s.PlistPath); err != nil {
+			return toastMsg{text: "start: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "started " + s.Display}
+	}
+}
+
+func (a *App) cmdStop() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := a.controller.Stop(s.Label); err != nil {
+			return toastMsg{text: "stop: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "stopped " + s.Display}
+	}
+}
+
+func (a *App) cmdRestart() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := a.controller.Restart(s.Label); err != nil {
+			return toastMsg{text: "restart: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "restarted " + s.Display}
+	}
+}
+
+func (a *App) current() *discover.Service {
+	if a.selected < 0 || a.selected >= len(a.services) {
+		return nil
+	}
+	return a.services[a.selected]
 }
 
 func (a *App) View() string {
