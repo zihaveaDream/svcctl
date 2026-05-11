@@ -15,7 +15,34 @@ import (
 
 const labelPrefix = "com.r3d."
 
+const usage = `svcctl - manage com.r3d.* launchd services
+
+Usage:
+  svcctl              start the TUI
+  svcctl --init       generate ~/.config/svcctl/config.toml from current LaunchAgents
+  svcctl --selftest   print discover + status + lsof diagnostic snapshot
+  svcctl --help       show this help`
+
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--init":
+			if err := runInit(); err != nil {
+				fmt.Fprintln(os.Stderr, "svcctl --init:", err)
+				os.Exit(1)
+			}
+			return
+		case "--selftest":
+			if err := runSelftest(); err != nil {
+				fmt.Fprintln(os.Stderr, "svcctl --selftest:", err)
+				os.Exit(1)
+			}
+			return
+		case "--help", "-h":
+			fmt.Println(usage)
+			return
+		}
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "svcctl:", err)
 		os.Exit(1)
