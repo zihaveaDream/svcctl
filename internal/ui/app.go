@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -114,6 +116,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil
 		}
+		if a.mode == ModeConfirm {
+			switch m.String() {
+			case "y", "Y", "enter":
+				a.mode = ModeMain
+				return a, a.cmdRestart()
+			case "n", "N", "esc", "q":
+				a.mode = ModeMain
+				return a, nil
+			}
+			return a, nil
+		}
 		return a.handleKey(m)
 
 	case tickMsg:
@@ -149,6 +162,19 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case logStreamClosedMsg:
 		return a, nil
+
+	case editorDoneMsg:
+		if m.err != nil {
+			return a, func() tea.Msg { return toastMsg{text: m.err.Error(), err: true} }
+		}
+		if !m.wasModified {
+			return a, func() tea.Msg { return toastMsg{text: "no changes"} }
+		}
+		if m.target == targetSvcctlConfig {
+			return a, reloadConfigCmd(a)
+		}
+		a.mode = ModeConfirm
+		return a, nil
 	}
 
 	return a, nil
@@ -177,6 +203,10 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.cmdRestart()
 		case "l":
 			return a, a.enterLogs()
+		case "e":
+			return a, a.editServiceConfig()
+		case "E":
+			return a, a.editSvcctlConfig()
 		}
 	}
 	return a, nil
@@ -228,9 +258,26 @@ func (a *App) current() *discover.Service {
 	return a.services[a.selected]
 }
 
+func reloadConfigCmd(a *App) tea.Cmd {
+	return func() tea.Msg {
+		cfg, err := config.Read(a.cfgPath)
+		if err != nil {
+			return toastMsg{text: "reload config: " + err.Error(), err: true}
+		}
+		a.cfg = cfg
+		home, _ := os.UserHomeDir()
+		plists, _ := discover.Scan(filepath.Join(home, "Library", "LaunchAgents"), "com.r3d.")
+		a.services = discover.Merge(plists, cfg)
+		return toastMsg{text: "config reloaded"}
+	}
+}
+
 func (a *App) View() string {
 	if a.mode == ModeLogs {
 		return a.renderLogs()
+	}
+	if a.mode == ModeConfirm {
+		return styleApp.Render("Config changed. Restart service now? [y/N]")
 	}
 	if len(a.services) == 0 {
 		return styleApp.Render("No services found. Drop a com.r3d.*.plist into ~/Library/LaunchAgents.")
