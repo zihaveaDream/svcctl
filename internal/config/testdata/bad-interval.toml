@@ -1,0 +1,4 @@
+refresh_interval = "nope"
+
+[[service]]
+label = "com.r3d.x"

@@ -1,0 +1,15 @@
+refresh_interval = "3s"
+log_preview_lines = 8
+
+[[service]]
+label = "com.r3d.hysteria"
+display = "Hysteria"
+ports = [1080]
+proxy = "socks5://127.0.0.1:1080"
+config_path = "/Users/r3d/App/hysteria/helen.yaml"
+
+[[service]]
+label = "com.r3d.xray"
+display = "Xray"
+ports = [10808, 10809]
+proxy = "socks5://127.0.0.1:10808"
