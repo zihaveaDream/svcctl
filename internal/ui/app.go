@@ -41,6 +41,10 @@ type App struct {
 	// per-service ctx for log streaming
 	logCtx    context.Context
 	logCancel context.CancelFunc
+	logBuf    []string
+	logCap    int
+	logSource string // "stdout" or "stderr"
+	logCh     <-chan string
 }
 
 func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, services []*discover.Service) *App {
@@ -50,6 +54,7 @@ func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, s
 		controller: controller,
 		services:   services,
 		statuses:   map[string]*launchd.Status{},
+		logCap:     1000,
 	}
 	if a.cfg.RefreshInterval == 0 {
 		a.cfg.RefreshInterval = 2 * time.Second
@@ -94,6 +99,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if a.mode == ModeLogs {
+			switch m.String() {
+			case "q", "esc":
+				a.exitLogs()
+				return a, nil
+			case "f":
+				if a.logSource == "stderr" {
+					a.logSource = "stdout"
+				} else {
+					a.logSource = "stderr"
+				}
+				return a, a.enterLogs()
+			}
+			return a, nil
+		}
 		return a.handleKey(m)
 
 	case tickMsg:
@@ -118,6 +138,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if time.Now().After(a.toastUntil) {
 			a.toast = ""
 		}
+		return a, nil
+
+	case logLineMsg:
+		a.logBuf = append(a.logBuf, m.line)
+		if len(a.logBuf) > a.logCap {
+			a.logBuf = a.logBuf[len(a.logBuf)-a.logCap:]
+		}
+		return a, readLogLine(m.label, a.logCh)
+
+	case logStreamClosedMsg:
 		return a, nil
 	}
 
@@ -145,6 +175,8 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.cmdStop()
 		case "r":
 			return a, a.cmdRestart()
+		case "l":
+			return a, a.enterLogs()
 		}
 	}
 	return a, nil
@@ -197,6 +229,9 @@ func (a *App) current() *discover.Service {
 }
 
 func (a *App) View() string {
+	if a.mode == ModeLogs {
+		return a.renderLogs()
+	}
 	if len(a.services) == 0 {
 		return styleApp.Render("No services found. Drop a com.r3d.*.plist into ~/Library/LaunchAgents.")
 	}
