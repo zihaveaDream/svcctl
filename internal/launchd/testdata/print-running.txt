@@ -1,0 +1,9 @@
+com.r3d.hysteria = {
+	active count = 1
+	path = /Users/r3d/Library/LaunchAgents/com.r3d.hysteria.plist
+	type = LaunchAgent
+	state = running
+	pid = 12345
+	program = /Users/r3d/App/hysteria/hysteria
+	last exit code = 0
+}

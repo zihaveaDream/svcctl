@@ -1,0 +1,5 @@
+com.r3d.hysteria = {
+	active count = 0
+	state = not running
+	last exit code = 0
+}

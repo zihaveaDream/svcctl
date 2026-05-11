@@ -1,0 +1,4 @@
+com.r3d.hysteria = {
+	state = not running
+	last exit code = 137
+}
