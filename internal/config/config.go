@@ -84,6 +84,18 @@ func Read(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// Defaults returns a Config populated with the same defaults Read applies
+// when fields are absent. Useful when no config file exists yet.
+func Defaults() *Config {
+	cfg := &Config{
+		RefreshInterval:  defaultRefreshInterval,
+		LogPreviewLines:  defaultLogPreviewLines,
+		ShowUnregistered: true,
+	}
+	applyDefaults(cfg)
+	return cfg
+}
+
 // applyDefaults populates zero-valued scan/exclude fields with sane defaults.
 func applyDefaults(cfg *Config) {
 	if len(cfg.ScanDirs) == 0 {

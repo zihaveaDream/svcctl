@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -387,8 +386,7 @@ func reloadConfigCmd(a *App) tea.Cmd {
 			return toastMsg{text: "reload config: " + err.Error(), err: true}
 		}
 		a.cfg = cfg
-		home, _ := os.UserHomeDir()
-		plists, _ := discover.Scan(filepath.Join(home, "Library", "LaunchAgents"), "com.r3d.")
+		plists, _ := discover.ScanAll(cfg.ScanDirs)
 		a.services = discover.Merge(plists, cfg)
 		return toastMsg{text: "config reloaded"}
 	}
@@ -405,7 +403,7 @@ func (a *App) View() string {
 		return styleApp.Render("Config changed. Restart service now? [y/N]")
 	}
 	if len(a.services) == 0 {
-		return styleApp.Render("No services found. Drop a com.r3d.*.plist into ~/Library/LaunchAgents.")
+		return styleApp.Render("No services found. Drop a *.plist into ~/Library/LaunchAgents, or check exclude_prefixes in svcctl config.")
 	}
 
 	left := a.renderList()

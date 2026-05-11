@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"svcctl/internal/config"
@@ -20,11 +19,10 @@ func runSelftest() error {
 		return fmt.Errorf("read config: %w", err)
 	}
 	if cfg == nil {
-		cfg = &config.Config{}
+		cfg = config.Defaults()
 	}
 
-	home, _ := os.UserHomeDir()
-	plists, err := discover.Scan(filepath.Join(home, "Library", "LaunchAgents"), labelPrefix)
+	plists, err := discover.ScanAll(cfg.ScanDirs)
 	if err != nil {
 		return err
 	}

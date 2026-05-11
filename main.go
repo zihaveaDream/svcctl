@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -13,9 +12,7 @@ import (
 	"svcctl/internal/ui"
 )
 
-const labelPrefix = "com.r3d."
-
-const usage = `svcctl - manage com.r3d.* launchd services
+const usage = `svcctl - TUI manager for launchd user/global LaunchAgents
 
 Usage:
   svcctl              start the TUI
@@ -60,14 +57,10 @@ func run() error {
 		return fmt.Errorf("read config: %w", err)
 	}
 	if cfg == nil {
-		cfg = &config.Config{}
+		cfg = config.Defaults()
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	plists, err := discover.Scan(filepath.Join(home, "Library", "LaunchAgents"), labelPrefix)
+	plists, err := discover.ScanAll(cfg.ScanDirs)
 	if err != nil {
 		return fmt.Errorf("scan: %w", err)
 	}
