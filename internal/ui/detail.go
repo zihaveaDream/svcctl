@@ -91,6 +91,6 @@ func humanBytes(n int64) string {
 
 // renderStatusBar renders the bottom key hints.
 func (a *App) renderStatusBar() string {
-	keys := "[S]tart  [s]top  [r]estart  [l]ogs  [e]dit  [E]ditCfg  [t]est  [p]orts  [?]help  [q]uit"
+	keys := "[S]tart  [s]top  [r]estart  [l]ogs  [e]dit  [E]ditCfg  [t]est  [p]orts  [H]toggleUnreg  [?]help  [q]uit"
 	return styleStatusBar.Render(keys)
 }

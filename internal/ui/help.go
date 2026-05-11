@@ -22,6 +22,7 @@ Edit:
   E         edit svcctl config.toml
 
 Other:
+  H         toggle showing unregistered services
   ?         this help
 `
 

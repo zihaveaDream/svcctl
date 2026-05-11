@@ -26,12 +26,13 @@ const (
 )
 
 type App struct {
-	cfg        *config.Config
-	cfgPath    string
-	controller launchd.Controller
-	services   []*discover.Service
-	selected   int
-	mode       Mode
+	cfg              *config.Config
+	cfgPath          string
+	controller       launchd.Controller
+	services         []*discover.Service
+	selected         int
+	mode             Mode
+	showUnregistered bool
 
 	statuses map[string]*launchd.Status
 
@@ -57,16 +58,17 @@ type App struct {
 
 func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, services []*discover.Service) *App {
 	a := &App{
-		cfg:            cfg,
-		cfgPath:        cfgPath,
-		controller:     controller,
-		services:       services,
-		statuses:       map[string]*launchd.Status{},
-		logCap:         1000,
-		portsByLabel:   map[string][]int{},
-		lastCurl:       map[string]*probe.CurlResult{},
-		metricsByLabel: map[string]*probe.ProcMetrics{},
-		previewByLabel: map[string][]string{},
+		cfg:              cfg,
+		cfgPath:          cfgPath,
+		controller:       controller,
+		services:         services,
+		statuses:         map[string]*launchd.Status{},
+		logCap:           1000,
+		portsByLabel:     map[string][]int{},
+		lastCurl:         map[string]*probe.CurlResult{},
+		metricsByLabel:   map[string]*probe.ProcMetrics{},
+		previewByLabel:   map[string][]string{},
+		showUnregistered: cfg.ShowUnregistered,
 	}
 	if a.cfg.RefreshInterval == 0 {
 		a.cfg.RefreshInterval = 2 * time.Second
@@ -220,13 +222,19 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			return a, tea.Quit
 		case "j", "down":
-			if a.selected < len(a.services)-1 {
-				a.selected++
+			for i := a.selected + 1; i < len(a.services); i++ {
+				if a.isVisible(i) {
+					a.selected = i
+					break
+				}
 			}
 			return a, a.fetchMetricsAndPreview()
 		case "k", "up":
-			if a.selected > 0 {
-				a.selected--
+			for i := a.selected - 1; i >= 0; i-- {
+				if a.isVisible(i) {
+					a.selected = i
+					break
+				}
 			}
 			return a, a.fetchMetricsAndPreview()
 		case "S":
@@ -245,12 +253,49 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.cmdProbePorts()
 		case "t":
 			return a, a.cmdCurlTest()
+		case "H":
+			a.showUnregistered = !a.showUnregistered
+			a.clampSelectionToVisible()
+			return a, a.fetchMetricsAndPreview()
 		case "?":
 			a.mode = ModeHelp
 			return a, nil
 		}
 	}
 	return a, nil
+}
+
+// isVisible reports whether the service at index i should be rendered
+// given the current showUnregistered setting.
+func (a *App) isVisible(i int) bool {
+	if i < 0 || i >= len(a.services) {
+		return false
+	}
+	s := a.services[i]
+	return s.Registered || a.showUnregistered
+}
+
+// clampSelectionToVisible moves the selection to the nearest visible
+// service if the currently-selected row is now hidden. Falls back to 0
+// when no service is visible.
+func (a *App) clampSelectionToVisible() {
+	if a.isVisible(a.selected) {
+		return
+	}
+	// Try forward first, then backward.
+	for i := a.selected + 1; i < len(a.services); i++ {
+		if a.isVisible(i) {
+			a.selected = i
+			return
+		}
+	}
+	for i := a.selected - 1; i >= 0; i-- {
+		if a.isVisible(i) {
+			a.selected = i
+			return
+		}
+	}
+	a.selected = 0
 }
 
 func (a *App) cmdStart() tea.Cmd {
