@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
@@ -160,11 +161,6 @@ func (a *App) View() string {
 	return styleApp.Render(fmt.Sprintf("%s\n%s", body, bar))
 }
 
-// lipglossJoin is a helper kept simple to avoid importing lipgloss.JoinHorizontal in this stub.
 func lipglossJoin(a, b string) string {
-	// Real implementation in list.go/detail.go will replace this stub.
-	return a + "\n" + b
+	return lipgloss.JoinHorizontal(lipgloss.Top, a, " ", b)
 }
-
-func (a *App) renderDetail() string    { return "detail-stub" }
-func (a *App) renderStatusBar() string { return "bar-stub" }
