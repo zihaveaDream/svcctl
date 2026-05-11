@@ -1,0 +1,4 @@
+COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+hysteria 12345 r3d   7u  IPv6 0x123      0t0  TCP *:1080 (LISTEN)
+hysteria 12345 r3d   8u  IPv4 0x456      0t0  TCP *:8080 (LISTEN)
+hysteria 12345 r3d   9u  IPv6 0x789      0t0  UDP *:443
