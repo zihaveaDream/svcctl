@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -45,4 +46,39 @@ func TestRead_MissingFileReturnsErrNotExist(t *testing.T) {
 	_, err := Read(filepath.Join("testdata", "does-not-exist.toml"))
 	require.Error(t, err)
 	assert.True(t, isNotExist(err))
+}
+
+func TestDefaultPath(t *testing.T) {
+	t.Setenv("HOME", "/tmp/test-home")
+	p, err := DefaultPath()
+	require.NoError(t, err)
+	assert.Equal(t, "/tmp/test-home/.config/svcctl/config.toml", p)
+}
+
+func TestWrite_RoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+
+	src := &Config{
+		RefreshInterval: 4 * time.Second,
+		LogPreviewLines: 7,
+		Services: []Service{
+			{Label: "com.r3d.foo", Display: "Foo", Ports: []int{1, 2}, Proxy: "p", ConfigPath: "/x"},
+		},
+	}
+	require.NoError(t, Write(path, src))
+
+	got, err := Read(path)
+	require.NoError(t, err)
+	assert.Equal(t, src.RefreshInterval, got.RefreshInterval)
+	assert.Equal(t, src.LogPreviewLines, got.LogPreviewLines)
+	assert.Equal(t, src.Services, got.Services)
+}
+
+func TestWrite_CreatesParentDir(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "deeper", "config.toml")
+	require.NoError(t, Write(path, &Config{}))
+	_, err := os.Stat(path)
+	require.NoError(t, err)
 }

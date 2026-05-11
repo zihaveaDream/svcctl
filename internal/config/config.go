@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -62,4 +63,34 @@ func Read(path string) (*Config, error) {
 
 func isNotExist(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist)
+}
+
+// DefaultPath returns ~/.config/svcctl/config.toml using $HOME.
+func DefaultPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "svcctl", "config.toml"), nil
+}
+
+// Write serializes cfg to path, creating parent dirs as needed.
+func Write(path string, cfg *Config) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw := rawConfig{
+		LogPreviewLines: cfg.LogPreviewLines,
+		Services:        cfg.Services,
+	}
+	if cfg.RefreshInterval > 0 {
+		raw.RefreshInterval = cfg.RefreshInterval.String()
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := toml.NewEncoder(f)
+	return enc.Encode(raw)
 }
