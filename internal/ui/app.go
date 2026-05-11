@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -13,6 +14,7 @@ import (
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
+	"svcctl/internal/probe"
 )
 
 type Mode int
@@ -47,16 +49,25 @@ type App struct {
 	logCap    int
 	logSource string // "stdout" or "stderr"
 	logCh     <-chan string
+
+	portsByLabel   map[string][]int
+	lastCurl       map[string]*probe.CurlResult
+	metricsByLabel map[string]*probe.ProcMetrics
+	previewByLabel map[string][]string
 }
 
 func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, services []*discover.Service) *App {
 	a := &App{
-		cfg:        cfg,
-		cfgPath:    cfgPath,
-		controller: controller,
-		services:   services,
-		statuses:   map[string]*launchd.Status{},
-		logCap:     1000,
+		cfg:            cfg,
+		cfgPath:        cfgPath,
+		controller:     controller,
+		services:       services,
+		statuses:       map[string]*launchd.Status{},
+		logCap:         1000,
+		portsByLabel:   map[string][]int{},
+		lastCurl:       map[string]*probe.CurlResult{},
+		metricsByLabel: map[string]*probe.ProcMetrics{},
+		previewByLabel: map[string][]string{},
 	}
 	if a.cfg.RefreshInterval == 0 {
 		a.cfg.RefreshInterval = 2 * time.Second
@@ -139,6 +150,26 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for k, v := range m.statuses {
 			a.statuses[k] = v
 		}
+		return a, a.fetchMetricsAndPreview()
+
+	case portsMsg:
+		a.portsByLabel[m.label] = m.ports
+		return a, nil
+
+	case curlMsg:
+		a.lastCurl[m.label] = m.result
+		text := fmt.Sprintf("curl %s: %d in %s", m.label, m.result.HTTPCode, m.result.Duration.Round(time.Millisecond))
+		if m.result.Err != "" {
+			text = "curl " + m.label + ": " + m.result.Err
+			return a, func() tea.Msg { return toastMsg{text: text, err: true} }
+		}
+		return a, func() tea.Msg { return toastMsg{text: text} }
+
+	case metricsAndPreviewMsg:
+		if m.metrics != nil {
+			a.metricsByLabel[m.label] = m.metrics
+		}
+		a.previewByLabel[m.label] = m.preview
 		return a, nil
 
 	case toastMsg:
@@ -189,12 +220,12 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if a.selected < len(a.services)-1 {
 				a.selected++
 			}
-			return a, nil
+			return a, a.fetchMetricsAndPreview()
 		case "k", "up":
 			if a.selected > 0 {
 				a.selected--
 			}
-			return a, nil
+			return a, a.fetchMetricsAndPreview()
 		case "S":
 			return a, a.cmdStart()
 		case "s":
@@ -207,6 +238,10 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.editServiceConfig()
 		case "E":
 			return a, a.editSvcctlConfig()
+		case "p":
+			return a, a.cmdProbePorts()
+		case "t":
+			return a, a.cmdCurlTest()
 		}
 	}
 	return a, nil
@@ -256,6 +291,86 @@ func (a *App) current() *discover.Service {
 		return nil
 	}
 	return a.services[a.selected]
+}
+
+func (a *App) cmdProbePorts() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	st := a.statuses[s.Label]
+	if st == nil || st.PID == 0 {
+		return func() tea.Msg { return toastMsg{text: "no PID", err: true} }
+	}
+	pid := st.PID
+	label := s.Label
+	return func() tea.Msg {
+		ports, err := probe.Ports(pid)
+		if err != nil {
+			return toastMsg{text: "lsof: " + err.Error(), err: true}
+		}
+		return portsMsg{label: label, ports: ports}
+	}
+}
+
+func (a *App) cmdCurlTest() tea.Cmd {
+	s := a.current()
+	if s == nil || s.Proxy == "" {
+		return func() tea.Msg { return toastMsg{text: "no proxy configured; set it in svcctl config", err: true} }
+	}
+	proxy := s.Proxy
+	label := s.Label
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		res := probe.Curl(ctx, proxy, probe.DefaultCurlURL, 5*time.Second)
+		return curlMsg{label: label, result: res}
+	}
+}
+
+func (a *App) fetchMetricsAndPreview() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	st := a.statuses[s.Label]
+	label := s.Label
+	stderrLog := s.StderrLog
+	stdoutLog := s.StdoutLog
+	previewLines := a.cfg.LogPreviewLines
+	if previewLines <= 0 {
+		previewLines = 5
+	}
+	pid := 0
+	if st != nil {
+		pid = st.PID
+	}
+	return func() tea.Msg {
+		var m *probe.ProcMetrics
+		if pid > 0 {
+			m, _ = probe.Metrics(pid)
+		}
+		preview := tailLines(stderrLog, previewLines)
+		if len(preview) == 0 {
+			preview = tailLines(stdoutLog, previewLines)
+		}
+		return metricsAndPreviewMsg{label: label, metrics: m, preview: preview}
+	}
+}
+
+func tailLines(path string, n int) []string {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
 }
 
 func reloadConfigCmd(a *App) tea.Cmd {

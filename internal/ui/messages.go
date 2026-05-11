@@ -43,3 +43,9 @@ type logLineMsg struct {
 type logStreamClosedMsg struct {
 	label string
 }
+
+type metricsAndPreviewMsg struct {
+	label   string
+	metrics *probe.ProcMetrics
+	preview []string
+}
