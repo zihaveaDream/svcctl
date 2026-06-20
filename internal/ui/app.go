@@ -13,7 +13,9 @@ import (
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
+	"svcctl/internal/power"
 	"svcctl/internal/probe"
+	"svcctl/internal/restore"
 )
 
 type Mode int
@@ -23,15 +25,21 @@ const (
 	ModeLogs
 	ModeConfirm
 	ModeHelp
+	ModePower
 )
 
 type App struct {
 	cfg              *config.Config
 	cfgPath          string
 	controller       launchd.Controller
+	restoreStore     *restore.Store
 	services         []*discover.Service
 	selected         int
 	mode             Mode
+	keyMode          KeyMode
+	sortField        SortField
+	sortDesc         bool
+	lastJumpInitial  rune
 	showUnregistered bool
 
 	statuses map[string]*launchd.Status
@@ -54,13 +62,17 @@ type App struct {
 	lastCurl       map[string]*probe.CurlResult
 	metricsByLabel map[string]*probe.ProcMetrics
 	previewByLabel map[string][]string
+	powerSnapshot  *power.Snapshot
+	powerErr       string
 }
 
 func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, services []*discover.Service) *App {
+	restorePath, _ := restore.DefaultPath()
 	a := &App{
 		cfg:              cfg,
 		cfgPath:          cfgPath,
 		controller:       controller,
+		restoreStore:     restore.New(restorePath),
 		services:         services,
 		statuses:         map[string]*launchd.Status{},
 		logCap:           1000,
@@ -78,7 +90,7 @@ func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, s
 
 func (a *App) Init() tea.Cmd {
 	return tea.Batch(
-		tickCmd(0),
+		tickCmd(a.cfg.RefreshInterval),
 		fetchStatuses(a.controller, a.services),
 	)
 }
@@ -91,14 +103,19 @@ func fetchStatuses(c launchd.Controller, svcs []*discover.Service) tea.Cmd {
 	return func() tea.Msg {
 		m := map[string]*launchd.Status{}
 		for _, s := range svcs {
+			target := s.Target.WithDefaultLabel(s.Label)
 			if s.Missing {
-				m[s.Label] = &launchd.Status{Label: s.Label, State: launchd.StateInvalid}
+				m[s.Label] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
 				continue
 			}
-			st, err := c.Status(s.Label)
+			st, err := c.Status(target)
 			if err != nil {
-				m[s.Label] = &launchd.Status{Label: s.Label, State: launchd.StateUnknown}
+				m[s.Label] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateUnknown, Enabled: true}
 				continue
+			}
+			enabled, err := c.IsEnabled(target)
+			if err == nil {
+				st.Enabled = enabled
 			}
 			m[s.Label] = st
 		}
@@ -115,6 +132,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		if a.mode == ModeHelp {
 			a.mode = ModeMain
+			return a, nil
+		}
+		if a.mode == ModePower {
+			switch m.String() {
+			case "q", "esc":
+				a.mode = ModeMain
+				return a, nil
+			case "r":
+				return a, fetchPowerSnapshot()
+			}
 			return a, nil
 		}
 		if a.mode == ModeLogs {
@@ -146,14 +173,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.handleKey(m)
 
 	case tickMsg:
-		return a, tea.Batch(
-			tickCmd(a.cfg.RefreshInterval),
-			fetchStatuses(a.controller, a.services),
-		)
+		if a.mode != ModeMain {
+			return a, tickCmd(a.cfg.RefreshInterval)
+		}
+		return a, tea.Batch(tickCmd(a.cfg.RefreshInterval), fetchStatuses(a.controller, a.services))
 
 	case statusBatchMsg:
 		for k, v := range m.statuses {
 			a.statuses[k] = v
+		}
+		if a.sortField == SortPID {
+			a.sortServices()
 		}
 		return a, a.fetchMetricsAndPreview()
 
@@ -175,6 +205,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.metricsByLabel[m.label] = m.metrics
 		}
 		a.previewByLabel[m.label] = m.preview
+		return a, nil
+
+	case powerSnapshotMsg:
+		if m.err != nil {
+			a.powerErr = m.err.Error()
+			return a, nil
+		}
+		a.powerErr = ""
+		a.powerSnapshot = m.snapshot
 		return a, nil
 
 	case toastMsg:
@@ -217,52 +256,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if a.mode == ModeMain {
-		switch msg.String() {
-		case "q", "ctrl+c":
-			return a, tea.Quit
-		case "j", "down":
-			for i := a.selected + 1; i < len(a.services); i++ {
-				if a.isVisible(i) {
-					a.selected = i
-					break
-				}
-			}
-			return a, a.fetchMetricsAndPreview()
-		case "k", "up":
-			for i := a.selected - 1; i >= 0; i-- {
-				if a.isVisible(i) {
-					a.selected = i
-					break
-				}
-			}
-			return a, a.fetchMetricsAndPreview()
-		case "S":
-			return a, a.cmdStart()
-		case "s":
-			return a, a.cmdStop()
-		case "r":
-			return a, a.cmdRestart()
-		case "l":
-			return a, a.enterLogs()
-		case "e":
-			return a, a.editServiceConfig()
-		case "E":
-			return a, a.editSvcctlConfig()
-		case "p":
-			return a, a.cmdProbePorts()
-		case "t":
-			return a, a.cmdCurlTest()
-		case "H":
-			a.showUnregistered = !a.showUnregistered
-			a.clampSelectionToVisible()
-			return a, a.fetchMetricsAndPreview()
-		case "?":
-			a.mode = ModeHelp
-			return a, nil
-		}
-	}
-	return a, nil
+	return a.handleMainKey(msg)
 }
 
 // isVisible reports whether the service at index i should be rendered
@@ -304,7 +298,14 @@ func (a *App) cmdStart() tea.Cmd {
 		return func() tea.Msg { return toastMsg{text: "no plist for service", err: true} }
 	}
 	return func() tea.Msg {
-		if err := a.controller.Start(s.PlistPath); err != nil {
+		if err := a.saveRestorePoint(s); err != nil {
+			return toastMsg{text: "save restore: " + err.Error(), err: true}
+		}
+		target := s.Target.WithDefaultLabel(s.Label)
+		if err := a.controller.Enable(target); err != nil {
+			return toastMsg{text: "enable: " + err.Error(), err: true}
+		}
+		if err := a.controller.Start(target, s.PlistPath); err != nil {
 			return toastMsg{text: "start: " + err.Error(), err: true}
 		}
 		return toastMsg{text: "started " + s.Display}
@@ -317,10 +318,89 @@ func (a *App) cmdStop() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if err := a.controller.Stop(s.Label); err != nil {
+		if err := a.saveRestorePoint(s); err != nil {
+			return toastMsg{text: "save restore: " + err.Error(), err: true}
+		}
+		if err := a.controller.Stop(s.Target.WithDefaultLabel(s.Label)); err != nil {
 			return toastMsg{text: "stop: " + err.Error(), err: true}
 		}
 		return toastMsg{text: "stopped " + s.Display}
+	}
+}
+
+func (a *App) cmdEnable() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := a.saveRestorePoint(s); err != nil {
+			return toastMsg{text: "save restore: " + err.Error(), err: true}
+		}
+		if err := a.controller.Enable(s.Target.WithDefaultLabel(s.Label)); err != nil {
+			return toastMsg{text: "enable: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "enabled " + s.Display}
+	}
+}
+
+func (a *App) cmdDisable() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := a.saveRestorePoint(s); err != nil {
+			return toastMsg{text: "save restore: " + err.Error(), err: true}
+		}
+		if err := a.controller.Disable(s.Target.WithDefaultLabel(s.Label)); err != nil {
+			return toastMsg{text: "disable: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "disabled " + s.Display}
+	}
+}
+
+func (a *App) cmdDisableAndStop() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := a.saveRestorePoint(s); err != nil {
+			return toastMsg{text: "save restore: " + err.Error(), err: true}
+		}
+		target := s.Target.WithDefaultLabel(s.Label)
+		if err := a.controller.Disable(target); err != nil {
+			return toastMsg{text: "disable: " + err.Error(), err: true}
+		}
+		if err := a.controller.Stop(target); err != nil {
+			return toastMsg{text: "stop: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "disabled and stopped " + s.Display}
+	}
+}
+
+func (a *App) cmdRestore() tea.Cmd {
+	s := a.current()
+	if s == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		target := s.Target.WithDefaultLabel(s.Label)
+		record, ok, err := a.restoreStore.Get(target)
+		if err != nil {
+			return toastMsg{text: "restore load: " + err.Error(), err: true}
+		}
+		if !ok {
+			return toastMsg{text: "no restore point for " + s.Display, err: true}
+		}
+		if err := a.controller.Restore(record.LaunchdRecord()); err != nil {
+			return toastMsg{text: "restore: " + err.Error(), err: true}
+		}
+		if err := a.restoreStore.Delete(target); err != nil {
+			return toastMsg{text: "restore cleanup: " + err.Error(), err: true}
+		}
+		return toastMsg{text: "restored " + s.Display}
 	}
 }
 
@@ -330,11 +410,29 @@ func (a *App) cmdRestart() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if err := a.controller.Restart(s.Label); err != nil {
+		if err := a.controller.Restart(s.Target.WithDefaultLabel(s.Label)); err != nil {
 			return toastMsg{text: "restart: " + err.Error(), err: true}
 		}
 		return toastMsg{text: "restarted " + s.Display}
 	}
+}
+
+func (a *App) saveRestorePoint(s *discover.Service) error {
+	target := s.Target.WithDefaultLabel(s.Label)
+	st, err := a.controller.Status(target)
+	if err != nil {
+		return err
+	}
+	enabled, err := a.controller.IsEnabled(target)
+	if err != nil {
+		return err
+	}
+	return a.restoreStore.Put(restore.Record{
+		Target:     target,
+		PlistPath:  s.PlistPath,
+		WasEnabled: enabled,
+		WasRunning: st.State == launchd.StateRunning,
+	})
 }
 
 func (a *App) current() *discover.Service {
@@ -410,10 +508,19 @@ func (a *App) fetchMetricsAndPreview() tea.Cmd {
 }
 
 func tailLines(path string, n int) []string {
-	if path == "" {
+	if path == "" || n <= 0 {
 		return nil
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() <= 0 {
+		return nil
+	}
+	data, err := readTailBytes(f, st.Size(), n)
 	if err != nil {
 		return nil
 	}
@@ -437,34 +544,46 @@ func reloadConfigCmd(a *App) tea.Cmd {
 	}
 }
 
+func fetchPowerSnapshot() tea.Cmd {
+	return func() tea.Msg {
+		snapshot, err := power.Capture()
+		return powerSnapshotMsg{snapshot: snapshot, err: err}
+	}
+}
+
 func (a *App) View() string {
 	if a.mode == ModeHelp {
 		return a.renderHelp()
+	}
+	if a.mode == ModePower {
+		return a.renderPower()
 	}
 	if a.mode == ModeLogs {
 		return a.renderLogs()
 	}
 	if a.mode == ModeConfirm {
-		return styleApp.Render("Config changed. Restart service now? [y/N]")
+		return a.renderFrame("Config changed. Restart service now? [y/N]")
 	}
 	if len(a.services) == 0 {
-		return styleApp.Render("No services found. Drop a *.plist into ~/Library/LaunchAgents, or check exclude_prefixes in svcctl config.")
+		return a.renderFrame("No services found. Drop a *.plist into ~/Library/LaunchAgents, or check exclude_prefixes in svcctl config.")
 	}
 
 	left := a.renderList()
 	right := a.renderDetail()
 	body := lipglossJoin(left, right)
 
-	bar := a.renderStatusBar()
+	bodyWidth := lipgloss.Width(body)
+	bar := a.renderStatusBar(bodyWidth)
+	footer := bar
 	if a.toast != "" {
 		style := styleToastOK
 		if a.toastErr {
 			style = styleToastErr
 		}
-		bar = style.Render(a.toast) + "  " + bar
+		footer = style.Render(truncate(a.toast, bodyWidth-2)) + "\n" + bar
 	}
 
-	return styleApp.Render(fmt.Sprintf("%s\n%s", body, bar))
+	return a.renderFrame(fmt.Sprintf("%s\n%s", body, footer))
 }
 
 func lipglossJoin(a, b string) string {

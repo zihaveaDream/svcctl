@@ -11,17 +11,25 @@ import (
 )
 
 func (a *App) renderDetail() string {
+	_, detailWidth := a.panelWidths()
 	if len(a.services) == 0 {
-		return styleDetailBox.Render("(no service)")
+		return styleDetailBox.Width(detailWidth).Render("(no service)")
 	}
 	s := a.services[a.selected]
 	st := a.statuses[s.Label]
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n", lipgloss.NewStyle().Bold(true).Render(s.Display))
+	fmt.Fprintf(&b, "Mode:        %s\n", styleModeInline.Render(a.keyModeLabel()))
+	fmt.Fprintf(&b, "Mode keys:   %s\n", wrapIndented(a.modeGuideText(), detailWidth-13, "             "))
+	if s.Description != "" {
+		fmt.Fprintf(&b, "About:       %s\n", wrapIndented(s.Description, detailWidth-13, "             "))
+	}
 	fmt.Fprintf(&b, "Label:       %s\n", s.Label)
+	fmt.Fprintf(&b, "Domain:      %s\n", s.Target.WithDefaultLabel(s.Label).Domain)
 	if st != nil {
 		fmt.Fprintf(&b, "State:       %s\n", st.State)
+		fmt.Fprintf(&b, "Enabled:     %t\n", st.Enabled)
 		if st.PID > 0 {
 			fmt.Fprintf(&b, "PID:         %d\n", st.PID)
 		}
@@ -68,7 +76,7 @@ func (a *App) renderDetail() string {
 		}
 	}
 
-	return styleDetailBox.Width(60).Render(b.String())
+	return styleDetailBox.Width(detailWidth).Render(b.String())
 }
 
 func humanBytes(n int64) string {
@@ -90,7 +98,45 @@ func humanBytes(n int64) string {
 }
 
 // renderStatusBar renders the bottom key hints.
-func (a *App) renderStatusBar() string {
-	keys := "[S]tart  [s]top  [r]estart  [l]ogs  [e]dit  [E]ditCfg  [t]est  [p]orts  [H]toggleUnreg  [?]help  [q]uit"
-	return styleStatusBar.Render(keys)
+func (a *App) renderStatusBar(width int) string {
+	badge := styleModeBadge.Render(a.keyModeLabel())
+	sort := styleModeText.Render("sort:" + a.sortLabel())
+	prefix := badge + " " + sort
+	hintWidth := width - lipgloss.Width(prefix) - 4
+	hints := ""
+	if width <= 0 {
+		hints = renderKeyHints(a.modeKeyHints(), 0)
+	} else if hintWidth > 0 {
+		hints = renderKeyHints(a.modeKeyHints(), hintWidth)
+	}
+	text := prefix
+	if hints != "" {
+		text += "  " + hints
+	}
+	return styleStatusBar.Render(text)
+}
+
+type keyHint struct {
+	Key    string
+	Action string
+}
+
+func renderKeyHints(keys []keyHint, width int) string {
+	var parts []string
+	used := 0
+	for _, key := range keys {
+		rendered := styleKeyCap.Render(key.Key) + styleKeyText.Render(key.Action)
+		renderedWidth := lipgloss.Width(rendered)
+		separator := ""
+		if len(parts) > 0 {
+			separator = "  "
+		}
+		nextWidth := used + lipgloss.Width(separator) + renderedWidth
+		if width > 0 && nextWidth > width {
+			break
+		}
+		parts = append(parts, separator+rendered)
+		used = nextWidth
+	}
+	return strings.Join(parts, "")
 }

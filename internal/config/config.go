@@ -27,11 +27,12 @@ var defaultExcludePrefixes = []string{
 }
 
 type Service struct {
-	Label      string `toml:"label"`
-	Display    string `toml:"display"`
-	Ports      []int  `toml:"ports"`
-	Proxy      string `toml:"proxy"`
-	ConfigPath string `toml:"config_path"`
+	Label       string `toml:"label"`
+	Display     string `toml:"display"`
+	Description string `toml:"description"`
+	Ports       []int  `toml:"ports"`
+	Proxy       string `toml:"proxy"`
+	ConfigPath  string `toml:"config_path"`
 }
 
 type Config struct {
@@ -103,9 +104,10 @@ func applyDefaults(cfg *Config) {
 			cfg.ScanDirs = []string{
 				filepath.Join(home, "Library", "LaunchAgents"),
 				"/Library/LaunchAgents",
+				"/Library/LaunchDaemons",
 			}
 		} else {
-			cfg.ScanDirs = []string{"/Library/LaunchAgents"}
+			cfg.ScanDirs = []string{"/Library/LaunchAgents", "/Library/LaunchDaemons"}
 		}
 	}
 	if len(cfg.ExcludePrefixes) == 0 {

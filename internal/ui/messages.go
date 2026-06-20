@@ -2,6 +2,7 @@ package ui
 
 import (
 	"svcctl/internal/launchd"
+	"svcctl/internal/power"
 	"svcctl/internal/probe"
 )
 
@@ -48,4 +49,9 @@ type metricsAndPreviewMsg struct {
 	label   string
 	metrics *probe.ProcMetrics
 	preview []string
+}
+
+type powerSnapshotMsg struct {
+	snapshot *power.Snapshot
+	err      error
 }

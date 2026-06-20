@@ -34,13 +34,17 @@ func runSelftest() error {
 
 	for _, s := range svcs {
 		fmt.Printf("== %s (%s) ==\n", s.Display, s.Label)
+		fmt.Printf("  desc:   %s\n", s.Description)
+		fmt.Printf("  domain: %s\n", s.Target.WithDefaultLabel(s.Label).Domain)
 		fmt.Printf("  plist:  %s\n", s.PlistPath)
 		fmt.Printf("  config: %s\n", s.ConfigPath)
-		st, err := c.Status(s.Label)
+		target := s.Target.WithDefaultLabel(s.Label)
+		st, err := c.Status(target)
 		if err != nil {
 			fmt.Printf("  status: ERR %v\n", err)
 		} else {
-			fmt.Printf("  status: %s pid=%d exit=%d\n", st.State, st.PID, st.LastExitCode)
+			enabled, _ := c.IsEnabled(target)
+			fmt.Printf("  status: %s enabled=%t pid=%d exit=%d\n", st.State, enabled, st.PID, st.LastExitCode)
 			if st.PID > 0 {
 				ports, err := probe.Ports(st.PID)
 				if err != nil {

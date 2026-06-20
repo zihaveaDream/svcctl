@@ -81,5 +81,5 @@ func (a *App) renderLogs() string {
 	}
 	body := strings.Join(a.logBuf, "\n")
 	hint := styleStatusBar.Render("[f] toggle stdout/stderr   [q/Esc] back")
-	return styleApp.Render(title + "\n\n" + body + "\n" + hint)
+	return a.renderFrame(title + "\n\n" + body + "\n" + hint)
 }

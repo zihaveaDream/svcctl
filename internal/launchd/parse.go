@@ -15,7 +15,7 @@ var (
 // parsePrint converts `launchctl print` output to a Status. Tolerant of
 // missing fields; never returns an error.
 func parsePrint(label, out string) *Status {
-	st := &Status{Label: label, State: StateUnknown}
+	st := &Status{Label: label, State: StateUnknown, Enabled: true}
 
 	if m := reState.FindStringSubmatch(out); m != nil {
 		stateStr := strings.TrimSpace(m[1])

@@ -78,11 +78,12 @@ func TestMerge_OverridesFromConfig(t *testing.T) {
 	cfg := &config.Config{
 		Services: []config.Service{
 			{
-				Label:      "com.r3d.hysteria",
-				Display:    "Hysteria",
-				Ports:      []int{1080},
-				Proxy:      "socks5://127.0.0.1:1080",
-				ConfigPath: "/override/path.yaml",
+				Label:       "com.r3d.hysteria",
+				Display:     "Hysteria",
+				Description: "Custom proxy service",
+				Ports:       []int{1080},
+				Proxy:       "socks5://127.0.0.1:1080",
+				ConfigPath:  "/override/path.yaml",
 			},
 		},
 	}
@@ -91,10 +92,12 @@ func TestMerge_OverridesFromConfig(t *testing.T) {
 	require.Len(t, svcs, 1)
 	s := svcs[0]
 	assert.Equal(t, "Hysteria", s.Display)
+	assert.Equal(t, "Custom proxy service", s.Description)
 	assert.Equal(t, []int{1080}, s.Ports)
 	assert.Equal(t, "socks5://127.0.0.1:1080", s.Proxy)
 	assert.Equal(t, "/override/path.yaml", s.ConfigPath, "config override wins")
 	assert.True(t, s.Registered, "label present in config -> registered")
+	assert.Equal(t, "user", s.Target.Domain.String())
 }
 
 func TestMerge_PlistOnly_AutoDisplay(t *testing.T) {
@@ -105,6 +108,20 @@ func TestMerge_PlistOnly_AutoDisplay(t *testing.T) {
 	require.Len(t, svcs, 1)
 	assert.Equal(t, "foo", svcs[0].Display, "auto display from last label segment")
 	assert.False(t, svcs[0].Registered, "plist-only -> not registered")
+}
+
+func TestMerge_GenericLaunchdNamesKeepUsefulContext(t *testing.T) {
+	plists := []*Plist{{
+		Label:   "com.netease.uuremote.agent",
+		Program: "/Applications/UURemote.app/Contents/MacOS/UURemoteService",
+		Source:  "/Library/LaunchAgents/com.netease.uuremote.agent.plist",
+	}}
+	cfg := &config.Config{}
+
+	svcs := Merge(plists, cfg)
+	require.Len(t, svcs, 1)
+	assert.Equal(t, "uuremote agent", svcs[0].Display)
+	assert.Contains(t, svcs[0].Description, "网易 UU")
 }
 
 func TestMerge_ConfigOnly_MarksMissing(t *testing.T) {
@@ -129,6 +146,17 @@ func TestMerge_ExcludePrefixesDropsPlistOnly(t *testing.T) {
 	svcs := Merge(plists, cfg)
 	require.Len(t, svcs, 1)
 	assert.Equal(t, "com.r3d.hysteria", svcs[0].Label)
+}
+
+func TestMerge_SystemDaemonTarget(t *testing.T) {
+	plists := []*Plist{
+		{Label: "com.netease.uuremote.daemon", Program: "/x", Source: "/Library/LaunchDaemons/com.netease.uuremote.daemon.plist"},
+	}
+	cfg := &config.Config{}
+
+	svcs := Merge(plists, cfg)
+	require.Len(t, svcs, 1)
+	assert.Equal(t, "system", svcs[0].Target.Domain.String())
 }
 
 func TestMerge_ExcludePrefixesDoesNotDropRegistered(t *testing.T) {

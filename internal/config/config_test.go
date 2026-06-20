@@ -21,6 +21,7 @@ func TestRead_FullConfig(t *testing.T) {
 	hy := cfg.Services[0]
 	assert.Equal(t, "com.r3d.hysteria", hy.Label)
 	assert.Equal(t, "Hysteria", hy.Display)
+	assert.Empty(t, hy.Description)
 	assert.Equal(t, []int{1080}, hy.Ports)
 	assert.Equal(t, "socks5://127.0.0.1:1080", hy.Proxy)
 	assert.Equal(t, "/Users/r3d/App/hysteria/helen.yaml", hy.ConfigPath)
@@ -35,6 +36,7 @@ func TestRead_MinimalConfigUsesDefaults(t *testing.T) {
 	assert.True(t, cfg.ShowUnregistered, "default show_unregistered")
 	assert.NotEmpty(t, cfg.ScanDirs, "default scan_dirs populated")
 	assert.Contains(t, cfg.ScanDirs, "/Library/LaunchAgents", "default scan_dirs contains global LaunchAgents")
+	assert.Contains(t, cfg.ScanDirs, "/Library/LaunchDaemons", "default scan_dirs contains global LaunchDaemons")
 	assert.NotEmpty(t, cfg.ExcludePrefixes, "default exclude_prefixes populated")
 	assert.Contains(t, cfg.ExcludePrefixes, "com.apple.")
 	require.Len(t, cfg.Services, 1)
@@ -88,7 +90,7 @@ func TestWrite_RoundTrip(t *testing.T) {
 		ExcludePrefixes:  []string{"net.example.", "io.foo."},
 		ShowUnregistered: false,
 		Services: []Service{
-			{Label: "com.r3d.foo", Display: "Foo", Ports: []int{1, 2}, Proxy: "p", ConfigPath: "/x"},
+			{Label: "com.r3d.foo", Display: "Foo", Description: "Example service", Ports: []int{1, 2}, Proxy: "p", ConfigPath: "/x"},
 		},
 	}
 	require.NoError(t, Write(path, src))

@@ -8,24 +8,27 @@ import (
 	"strings"
 
 	"svcctl/internal/config"
+	"svcctl/internal/launchd"
 )
 
 // Service is the merged view used by the UI.
 type Service struct {
-	Label      string
-	Display    string
-	Program    string
-	Args       []string
-	WorkDir    string
-	StdoutLog  string
-	StderrLog  string
-	ConfigPath string
-	Ports      []int
-	Proxy      string
-	PlistPath  string
-	Registered bool   // label is present in config.Services
-	Missing    bool   // config entry exists but plist absent
-	LoadError  string // plist parse failed
+	Label       string
+	Display     string
+	Description string
+	Program     string
+	Args        []string
+	WorkDir     string
+	StdoutLog   string
+	StderrLog   string
+	ConfigPath  string
+	Ports       []int
+	Proxy       string
+	PlistPath   string
+	Target      launchd.Target
+	Registered  bool   // label is present in config.Services
+	Missing     bool   // config entry exists but plist absent
+	LoadError   string // plist parse failed
 }
 
 // Scan returns all *.plist files in dir, parsed best-effort.
@@ -94,15 +97,17 @@ func Merge(plists []*Plist, cfg *config.Config) []*Service {
 			continue
 		}
 		s := &Service{
-			Label:      p.Label,
-			Display:    autoDisplay(p.Label),
-			Program:    p.Program,
-			Args:       p.Args,
-			WorkDir:    p.WorkDir,
-			StdoutLog:  p.StdoutLog,
-			StderrLog:  p.StderrLog,
-			ConfigPath: p.ConfigPath,
-			PlistPath:  p.Source,
+			Label:       p.Label,
+			Display:     autoDisplay(p.Label),
+			Description: describeService(p.Label, p.Program, p.Source),
+			Program:     p.Program,
+			Args:        p.Args,
+			WorkDir:     p.WorkDir,
+			StdoutLog:   p.StdoutLog,
+			StderrLog:   p.StderrLog,
+			ConfigPath:  p.ConfigPath,
+			PlistPath:   p.Source,
+			Target:      targetForPlist(p.Label, p.Source),
 		}
 		byLabel[p.Label] = s
 	}
@@ -111,13 +116,16 @@ func Merge(plists []*Plist, cfg *config.Config) []*Service {
 		for _, c := range cfg.Services {
 			s, ok := byLabel[c.Label]
 			if !ok {
-				s = &Service{Label: c.Label, Missing: true}
+				s = &Service{Label: c.Label, Missing: true, Target: launchd.UserTarget(c.Label)}
 				byLabel[c.Label] = s
 			}
 			if c.Display != "" {
 				s.Display = c.Display
 			} else if s.Display == "" {
 				s.Display = autoDisplay(c.Label)
+			}
+			if c.Description != "" {
+				s.Description = c.Description
 			}
 			if len(c.Ports) > 0 {
 				s.Ports = c.Ports
@@ -153,9 +161,11 @@ func hasExcludedPrefix(label string, cfg *config.Config) bool {
 	return false
 }
 
-func autoDisplay(label string) string {
-	parts := strings.Split(label, ".")
-	return parts[len(parts)-1]
+func targetForPlist(label, path string) launchd.Target {
+	if strings.Contains(path, "/Library/LaunchDaemons/") {
+		return launchd.SystemTarget(label)
+	}
+	return launchd.UserTarget(label)
 }
 
 func sortByDisplay(svcs []*Service) {

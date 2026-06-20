@@ -34,3 +34,18 @@ func TestParsePrint_Crashed(t *testing.T) {
 	assert.Equal(t, StateCrashed, st.State)
 	assert.Equal(t, 137, st.LastExitCode)
 }
+
+func TestParseEnabled(t *testing.T) {
+	out := `disabled services = {
+	"com.r3d.enabled" => false
+	"com.r3d.disabled" => true
+	"com.r3d.enabled-word" => enabled
+	"com.r3d.disabled-word" => disabled
+}`
+
+	assert.True(t, parseEnabled("com.r3d.enabled", out))
+	assert.False(t, parseEnabled("com.r3d.disabled", out))
+	assert.True(t, parseEnabled("com.r3d.enabled-word", out))
+	assert.False(t, parseEnabled("com.r3d.disabled-word", out))
+	assert.True(t, parseEnabled("com.r3d.absent", out), "absent labels are enabled by launchd default")
+}

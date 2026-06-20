@@ -29,16 +29,69 @@ func (s State) String() string {
 
 type Status struct {
 	Label        string
+	Target       Target
 	State        State
+	Enabled      bool
 	PID          int
 	LastExitCode int
 	StartedAt    time.Time
 }
 
+type Domain int
+
+const (
+	DomainUser Domain = iota
+	DomainSystem
+)
+
+func (d Domain) String() string {
+	switch d {
+	case DomainSystem:
+		return "system"
+	default:
+		return "user"
+	}
+}
+
+type Target struct {
+	Label  string
+	Domain Domain
+}
+
+func UserTarget(label string) Target {
+	return Target{Label: label, Domain: DomainUser}
+}
+
+func SystemTarget(label string) Target {
+	return Target{Label: label, Domain: DomainSystem}
+}
+
+func (t Target) WithDefaultLabel(label string) Target {
+	if t.Label == "" {
+		t.Label = label
+	}
+	return t
+}
+
+func (t Target) Key() string {
+	return t.Domain.String() + "/" + t.Label
+}
+
+type RestoreRecord struct {
+	Target     Target
+	PlistPath  string
+	WasEnabled bool
+	WasRunning bool
+}
+
 // Controller talks to launchctl. Implementations: realController, FakeController.
 type Controller interface {
-	Status(label string) (*Status, error)
-	Start(plistPath string) error
-	Stop(label string) error
-	Restart(label string) error
+	Status(target Target) (*Status, error)
+	IsEnabled(target Target) (bool, error)
+	Start(target Target, plistPath string) error
+	Stop(target Target) error
+	Restart(target Target) error
+	Enable(target Target) error
+	Disable(target Target) error
+	Restore(record RestoreRecord) error
 }

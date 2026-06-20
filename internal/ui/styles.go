@@ -9,6 +9,7 @@ var (
 	colorMissing = lipgloss.Color("214") // yellow
 	colorBorder  = lipgloss.Color("240")
 	colorAccent  = lipgloss.Color("33")
+	colorSystem  = lipgloss.Color("214") // amber
 
 	styleApp = lipgloss.NewStyle().Padding(0, 1)
 
@@ -27,10 +28,43 @@ var (
 			Background(colorAccent).
 			Bold(true)
 
+	styleListHint = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("245"))
+
+	styleSystemName = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("229"))
+
+	styleSystemTag = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("0")).
+			Background(colorSystem).
+			Bold(true)
+
 	styleStatusBar = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("250")).
 			Background(lipgloss.Color("236")).
 			Padding(0, 1)
+
+	styleModeBadge = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("0")).
+			Background(colorSystem).
+			Bold(true).
+			Padding(0, 1)
+
+	styleModeText = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("245"))
+
+	styleModeInline = lipgloss.NewStyle().
+			Foreground(colorSystem).
+			Bold(true)
+
+	styleKeyCap = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("0")).
+			Background(colorAccent).
+			Bold(true).
+			Padding(0, 1)
+
+	styleKeyText = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("252"))
 
 	styleToastErr = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("255")).

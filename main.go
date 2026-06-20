@@ -18,6 +18,7 @@ Usage:
   svcctl              start the TUI
   svcctl --init       generate ~/.config/svcctl/config.toml from current LaunchAgents
   svcctl --selftest   print discover + status + lsof diagnostic snapshot
+  svcctl --power      print pmset power/sleep assertion diagnosis
   svcctl --help       show this help`
 
 func main() {
@@ -32,6 +33,12 @@ func main() {
 		case "--selftest":
 			if err := runSelftest(); err != nil {
 				fmt.Fprintln(os.Stderr, "svcctl --selftest:", err)
+				os.Exit(1)
+			}
+			return
+		case "--power":
+			if err := runPower(); err != nil {
+				fmt.Fprintln(os.Stderr, "svcctl --power:", err)
 				os.Exit(1)
 			}
 			return
