@@ -568,24 +568,30 @@ func (a *App) View() string {
 		return a.renderFrame("No services found. Drop a *.plist into ~/Library/LaunchAgents, or check exclude_prefixes in svcctl config.")
 	}
 
-	left := a.renderList()
-	right := a.renderDetail()
+	footerHeight := a.mainFooterHeight()
+	bodyHeight := a.mainBodyHeight(footerHeight)
+	left := a.renderList(bodyHeight)
+	right := a.renderDetail(bodyHeight)
 	body := lipglossJoin(left, right)
 
 	bodyWidth := lipgloss.Width(body)
-	bar := a.renderStatusBar(bodyWidth)
-	footer := bar
-	if a.toast != "" {
-		style := styleToastOK
-		if a.toastErr {
-			style = styleToastErr
-		}
-		footer = style.Render(truncate(a.toast, bodyWidth-2)) + "\n" + bar
-	}
+	footer := a.renderFooter(bodyWidth)
 
 	return a.renderFrame(fmt.Sprintf("%s\n%s", body, footer))
 }
 
 func lipglossJoin(a, b string) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, a, " ", b)
+}
+
+func (a *App) renderFooter(width int) string {
+	bar := a.renderStatusBar(width)
+	if a.toast == "" {
+		return bar
+	}
+	style := styleToastOK
+	if a.toastErr {
+		style = styleToastErr
+	}
+	return style.Render(truncate(a.toast, width-2)) + "\n" + bar
 }

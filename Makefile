@@ -1,7 +1,10 @@
+GOOS ?= darwin
+GOARCH ?= arm64
+
 .PHONY: build test test-integration run clean fmt
 
 build:
-	go build -o svcctl .
+	GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o svcctl .
 
 test:
 	go test ./...

@@ -10,26 +10,28 @@ import (
 	"svcctl/internal/launchd"
 )
 
-func (a *App) renderDetail() string {
+func (a *App) renderDetail(height int) string {
 	_, detailWidth := a.panelWidths()
 	if len(a.services) == 0 {
-		return styleDetailBox.Width(detailWidth).Render("(no service)")
+		return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render("(no service)")
 	}
 	s := a.services[a.selected]
 	st := a.statuses[s.Label]
+	textWidth := detailTextWidth(detailWidth)
+	valueWidth := detailValueWidth(detailWidth)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n", lipgloss.NewStyle().Bold(true).Render(s.Display))
+	fmt.Fprintf(&b, "%s\n", lipgloss.NewStyle().Bold(true).Render(truncate(s.Display, textWidth)))
 	fmt.Fprintf(&b, "Mode:        %s\n", styleModeInline.Render(a.keyModeLabel()))
-	fmt.Fprintf(&b, "Mode keys:   %s\n", wrapIndented(a.modeGuideText(), detailWidth-13, "             "))
+	fmt.Fprintf(&b, "Mode keys:   %s\n", wrapIndented(a.modeGuideText(), valueWidth, "             "))
 	if s.Description != "" {
-		fmt.Fprintf(&b, "About:       %s\n", wrapIndented(s.Description, detailWidth-13, "             "))
+		fmt.Fprintf(&b, "About:       %s\n", wrapIndented(s.Description, valueWidth, "             "))
 	}
-	fmt.Fprintf(&b, "Label:       %s\n", s.Label)
-	fmt.Fprintf(&b, "Domain:      %s\n", s.Target.WithDefaultLabel(s.Label).Domain)
+	fmt.Fprintf(&b, "Label:       %s\n", truncate(s.Label, valueWidth))
+	fmt.Fprintf(&b, "Domain:      %s\n", truncate(fmt.Sprint(s.Target.WithDefaultLabel(s.Label).Domain), valueWidth))
 	if st != nil {
-		fmt.Fprintf(&b, "State:       %s\n", st.State)
-		fmt.Fprintf(&b, "Enabled:     %t\n", st.Enabled)
+		fmt.Fprintf(&b, "State:       %s\n", truncate(fmt.Sprint(st.State), valueWidth))
+		fmt.Fprintf(&b, "Enabled:     %s\n", truncate(fmt.Sprint(st.Enabled), valueWidth))
 		if st.PID > 0 {
 			fmt.Fprintf(&b, "PID:         %d\n", st.PID)
 		}
@@ -37,46 +39,65 @@ func (a *App) renderDetail() string {
 			fmt.Fprintf(&b, "LastExit:    %d\n", st.LastExitCode)
 		}
 	} else {
-		fmt.Fprintf(&b, "State:       %s\n", launchd.StateUnknown)
+		fmt.Fprintf(&b, "State:       %s\n", truncate(fmt.Sprint(launchd.StateUnknown), valueWidth))
 	}
 	if len(s.Ports) > 0 {
-		fmt.Fprintf(&b, "Cfg Ports:   %v\n", s.Ports)
+		fmt.Fprintf(&b, "Cfg Ports:   %s\n", truncate(fmt.Sprint(s.Ports), valueWidth))
 	}
 	if ports, ok := a.portsByLabel[s.Label]; ok {
-		fmt.Fprintf(&b, "Live Ports:  %v\n", ports)
+		fmt.Fprintf(&b, "Live Ports:  %s\n", truncate(fmt.Sprint(ports), valueWidth))
 	}
 	if r, ok := a.lastCurl[s.Label]; ok {
 		if r.Err != "" {
-			fmt.Fprintf(&b, "Curl:        ERR %s\n", r.Err)
+			fmt.Fprintf(&b, "Curl:        %s\n", truncate("ERR "+r.Err, valueWidth))
 		} else {
-			fmt.Fprintf(&b, "Curl:        HTTP %d  %s\n", r.HTTPCode, r.Duration.Round(time.Millisecond))
+			fmt.Fprintf(&b, "Curl:        %s\n", truncate(fmt.Sprintf("HTTP %d  %s", r.HTTPCode, r.Duration.Round(time.Millisecond)), valueWidth))
 		}
 	}
 	if s.ConfigPath != "" {
-		fmt.Fprintf(&b, "ConfigPath:  %s\n", s.ConfigPath)
+		fmt.Fprintf(&b, "ConfigPath:  %s\n", truncate(s.ConfigPath, valueWidth))
 	}
 	if s.StdoutLog != "" {
-		fmt.Fprintf(&b, "StdoutLog:   %s\n", s.StdoutLog)
+		fmt.Fprintf(&b, "StdoutLog:   %s\n", truncate(s.StdoutLog, valueWidth))
 	}
 	if s.StderrLog != "" {
-		fmt.Fprintf(&b, "StderrLog:   %s\n", s.StderrLog)
+		fmt.Fprintf(&b, "StderrLog:   %s\n", truncate(s.StderrLog, valueWidth))
 	}
 	if s.PlistPath != "" {
-		fmt.Fprintf(&b, "Plist:       %s\n", s.PlistPath)
+		fmt.Fprintf(&b, "Plist:       %s\n", truncate(s.PlistPath, valueWidth))
 	}
 	if pm, ok := a.metricsByLabel[s.Label]; ok && pm != nil && pm.Etime != "" {
-		fmt.Fprintf(&b, "Uptime:      %s\n", pm.Etime)
-		fmt.Fprintf(&b, "CPU:         %.1f%%\n", pm.CPUPercent)
-		fmt.Fprintf(&b, "RSS:         %s\n", humanBytes(pm.RSSBytes))
+		fmt.Fprintf(&b, "Uptime:      %s\n", truncate(pm.Etime, valueWidth))
+		fmt.Fprintf(&b, "CPU:         %s\n", truncate(fmt.Sprintf("%.1f%%", pm.CPUPercent), valueWidth))
+		fmt.Fprintf(&b, "RSS:         %s\n", truncate(humanBytes(pm.RSSBytes), valueWidth))
 	}
 	if preview, ok := a.previewByLabel[s.Label]; ok && len(preview) > 0 {
 		fmt.Fprintf(&b, "\nRecent log:\n")
 		for _, line := range preview {
-			fmt.Fprintf(&b, "  %s\n", truncate(line, 56))
+			fmt.Fprintf(&b, "  %s\n", truncate(line, textWidth-2))
 		}
 	}
 
-	return styleDetailBox.Width(detailWidth).Render(b.String())
+	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	lines = fitPanelLines(lines, fixedPanelContentHeight(styleDetailBox, height))
+	return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(strings.Join(lines, "\n"))
+}
+
+func detailTextWidth(panelWidth int) int {
+	width := panelWidth - styleDetailBox.GetHorizontalPadding()
+	if width < 1 {
+		return panelWidth
+	}
+	return width
+}
+
+func detailValueWidth(panelWidth int) int {
+	const labelWidth = 13
+	width := detailTextWidth(panelWidth) - labelWidth
+	if width < 8 {
+		return 8
+	}
+	return width
 }
 
 func humanBytes(n int64) string {

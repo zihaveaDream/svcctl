@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"svcctl/internal/launchd"
 )
 
 func TestWrapListHint_AllowsSelectedDescriptionToWrap(t *testing.T) {
@@ -39,4 +42,37 @@ func TestServiceRow_SystemServicesStaySingleLine(t *testing.T) {
 	assert.Contains(t, row, "[13802]")
 	assert.NotContains(t, row, "\n")
 	assert.LessOrEqual(t, lipgloss.Width(row), 36)
+}
+
+func TestRenderFrame_AnchorsContentAtTop(t *testing.T) {
+	app := &App{width: 48, height: 8}
+
+	out := app.renderFrame("panel")
+	lines := strings.Split(out, "\n")
+
+	require.Len(t, lines, 8)
+	assert.Equal(t, "panel", strings.TrimSpace(lines[0]))
+}
+
+func TestMainView_HeightStaysFixedWhenTextContentChanges(t *testing.T) {
+	app := testModeApp(
+		launchd.NewFake(),
+		modeService{label: "AlphaAgent"},
+		modeService{label: "BetaAgent"},
+	)
+	app.width = 120
+	app.height = 24
+
+	short := app.View()
+
+	app.services[0].Description = strings.Repeat("long description ", 12)
+	app.previewByLabel[app.services[0].Label] = []string{
+		"first preview line",
+		"second preview line",
+		"third preview line",
+	}
+	long := app.View()
+
+	assert.Equal(t, 24, lipgloss.Height(short))
+	assert.Equal(t, lipgloss.Height(short), lipgloss.Height(long))
 }

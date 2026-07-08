@@ -9,7 +9,7 @@ import (
 	"svcctl/internal/launchd"
 )
 
-func (a *App) renderList() string {
+func (a *App) renderList(height int) string {
 	width, _ := a.panelWidths()
 	rowWidth := width - 2
 	if rowWidth < 20 {
@@ -55,7 +55,8 @@ func (a *App) renderList() string {
 			}
 		}
 	}
-	return styleListBox.Width(width).Render(strings.Join(lines, "\n"))
+	lines = fitPanelLines(lines, fixedPanelContentHeight(styleListBox, height))
+	return fixedPanelStyle(styleListBox, height).Width(width).Render(strings.Join(lines, "\n"))
 }
 
 func wrapListHint(s string, width, maxLines int) []string {
