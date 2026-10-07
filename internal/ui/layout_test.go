@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestRenderFrame_AnchorsContentAtTop(t *testing.T) {
 }
 
 func TestMainView_HeightStaysFixedWhenTextContentChanges(t *testing.T) {
-	app := testModeApp(
+	app := testModeApp(t,
 		launchd.NewFake(),
 		modeService{label: "AlphaAgent"},
 		modeService{label: "BetaAgent"},
@@ -75,4 +76,108 @@ func TestMainView_HeightStaysFixedWhenTextContentChanges(t *testing.T) {
 
 	assert.Equal(t, 24, lipgloss.Height(short))
 	assert.Equal(t, lipgloss.Height(short), lipgloss.Height(long))
+}
+
+func TestRenderKeyHints_WrapsWithoutDroppingLaterCommands(t *testing.T) {
+	out := renderKeyHints([]keyHint{
+		{Key: "S", Action: "start"},
+		{Key: "D", Action: "disable+stop"},
+		{Key: "p", Action: "ports"},
+		{Key: "t", Action: "proxy test"},
+		{Key: "E", Action: "svcctl config"},
+	}, 28)
+
+	assert.Greater(t, lipgloss.Height(out), 1)
+	assert.LessOrEqual(t, lipgloss.Width(out), 28)
+	assert.Contains(t, out, "ports")
+	assert.Contains(t, out, "proxy test")
+	assert.Contains(t, out, "svcctl config")
+}
+
+func TestControlFooter_AllActionsRemainVisibleAtNarrowWidths(t *testing.T) {
+	for _, width := range []int{60, 80, 120} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			app := testModeApp(t, launchd.NewFake(), modeService{label: "Hysteria"})
+			app.keyMode = KeyModeControl
+			app.width, app.height = width, 24
+			app.toast = "ready"
+
+			footer := app.renderFooter(120)
+			for _, action := range []string{
+				"start", "stop", "enable", "disable", "disable+stop", "restore", "restart",
+				"ports", "proxy test", "logs", "service config", "svcctl config", "power",
+				"hide/show", "jump", "move", "normal", "help", "quit",
+			} {
+				assert.Contains(t, footer, action)
+			}
+			assert.LessOrEqual(t, lipgloss.Width(footer), width-styleApp.GetHorizontalFrameSize())
+			assert.Equal(t, 24, lipgloss.Height(app.View()))
+			assert.LessOrEqual(t, lipgloss.Width(app.View()), width)
+		})
+	}
+}
+
+func TestControlFooter_ChineseActionsRemainVisibleAtNarrowWidths(t *testing.T) {
+	for _, width := range []int{60, 80, 120} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			app := testModeApp(t, launchd.NewFake(), modeService{label: "Hysteria"})
+			app.cfg.Language = "zh"
+			app.keyMode = KeyModeControl
+			app.width, app.height = width, 24
+			app.toast = "就绪"
+			view := app.View()
+			for _, action := range []string{"启动", "停止", "启用", "禁用", "禁用并停止", "恢复", "重启", "端口", "代理测试", "日志", "服务配置", "svcctl 配置", "耗电诊断", "显示/隐藏", "跳转", "移动", "常规模式", "帮助", "退出"} {
+				assert.Contains(t, view, action)
+			}
+			assert.Equal(t, 24, lipgloss.Height(view))
+			assert.LessOrEqual(t, lipgloss.Width(view), width)
+		})
+	}
+}
+
+func TestMainView_NarrowTerminalFitsSystemServiceAndChineseDescription(t *testing.T) {
+	for _, width := range []int{60, 80, 120} {
+		for _, keyMode := range []KeyMode{KeyModeNormal, KeyModeJump, KeyModeControl} {
+			t.Run(fmt.Sprintf("%d/%d", width, keyMode), func(t *testing.T) {
+				app := testModeApp(t, launchd.NewFake(), modeService{label: "VeryLongSystemServiceLabel", pid: 123456})
+				app.width, app.height, app.keyMode = width, 24, keyMode
+				app.services[0].Target = launchd.SystemTarget(app.services[0].Label)
+				app.services[0].Description = strings.Repeat("中文系统服务说明", 8)
+				app.statuses[app.services[0].Label].Enabled = false
+
+				view := app.View()
+				assert.Equal(t, 24, lipgloss.Height(view))
+				assert.LessOrEqual(t, lipgloss.Width(view), width)
+				assert.Contains(t, view, "help")
+				if keyMode == KeyModeControl {
+					assert.Contains(t, view, "proxy test")
+					assert.Contains(t, view, "ports")
+				}
+			})
+		}
+	}
+}
+
+func TestPanelWidths_PreservesRegularTerminalLayout(t *testing.T) {
+	app := &App{width: 120}
+	list, detail := app.panelWidths()
+	assert.Equal(t, 42, list)
+	assert.Equal(t, 65, detail)
+}
+
+func TestServiceRow_NarrowWidthPreservesANSIAndFits(t *testing.T) {
+	row := serviceRow(dot(true, false, false), "系统服务长名称", "off", "sys", "[123456]", 19, true)
+	assert.NotContains(t, row, "\n")
+	assert.LessOrEqual(t, lipgloss.Width(row), 19)
+}
+
+func TestWrapKeyHints_RespectsANSIAndChineseDisplayWidth(t *testing.T) {
+	out := wrapKeyHints([]keyHint{
+		{Key: "p", Action: "端口探测"},
+		{Key: "t", Action: "代理测试"},
+	}, 14)
+
+	assert.Contains(t, out, "端口探测")
+	assert.Contains(t, out, "代理测试")
+	assert.LessOrEqual(t, lipgloss.Width(out), 14)
 }

@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stretchr/testify/assert"
@@ -11,11 +13,12 @@ import (
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
+	"svcctl/internal/restore"
 )
 
 func TestNormalMode_DoesNotRunServiceControlKeys(t *testing.T) {
 	fake := launchd.NewFake()
-	app := testModeApp(fake, modeService{label: "SafariAgent", pid: 101})
+	app := testModeApp(t, fake, modeService{label: "SafariAgent", pid: 101})
 
 	_, cmd := app.handleMainKey(runeKey('S'))
 
@@ -26,7 +29,7 @@ func TestNormalMode_DoesNotRunServiceControlKeys(t *testing.T) {
 
 func TestControlMode_RunsServiceControlKeys(t *testing.T) {
 	fake := launchd.NewFake()
-	app := testModeApp(fake, modeService{label: "SafariAgent", pid: 101})
+	app := testModeApp(t, fake, modeService{label: "SafariAgent", pid: 101})
 
 	_, cmd := app.handleMainKey(runeKey('c'))
 	require.Nil(t, cmd)
@@ -40,7 +43,7 @@ func TestControlMode_RunsServiceControlKeys(t *testing.T) {
 }
 
 func TestJumpMode_CyclesByInitial(t *testing.T) {
-	app := testModeApp(
+	app := testModeApp(t,
 		launchd.NewFake(),
 		modeService{label: "AlphaAgent"},
 		modeService{label: "SafariAgent"},
@@ -57,7 +60,7 @@ func TestJumpMode_CyclesByInitial(t *testing.T) {
 
 func TestJumpMode_SortsByPIDAndPreservesSelection(t *testing.T) {
 	fake := launchd.NewFake()
-	app := testModeApp(
+	app := testModeApp(t,
 		fake,
 		modeService{label: "AlphaAgent", pid: 20},
 		modeService{label: "BetaAgent", pid: 10},
@@ -76,7 +79,7 @@ func TestJumpMode_SortsByPIDAndPreservesSelection(t *testing.T) {
 }
 
 func TestModeGuideText_ExplainsModeSwitching(t *testing.T) {
-	app := testModeApp(launchd.NewFake(), modeService{label: "SafariAgent"})
+	app := testModeApp(t, launchd.NewFake(), modeService{label: "SafariAgent"})
 
 	assert.Contains(t, app.modeGuideText(), "f -> JUMP")
 	assert.Contains(t, app.modeGuideText(), "c -> CONTROL")
@@ -90,18 +93,60 @@ func TestModeGuideText_ExplainsModeSwitching(t *testing.T) {
 	assert.Contains(t, app.modeGuideText(), "esc/q -> NORMAL")
 }
 
+func TestKeyHints_LanguageSwitchKeepsKeys(t *testing.T) {
+	app := testModeApp(t, launchd.NewFake(), modeService{label: "SafariAgent"})
+	for _, mode := range []KeyMode{KeyModeNormal, KeyModeJump, KeyModeControl} {
+		app.keyMode = mode
+		app.cfg.Language = "en"
+		english := app.modeKeyHints()
+		app.cfg.Language = "zh"
+		chinese := app.modeKeyHints()
+		require.Len(t, chinese, len(english))
+		for i := range english {
+			assert.Equal(t, english[i].Key, chinese[i].Key)
+			assert.NotEqual(t, english[i].Action, chinese[i].Action)
+		}
+	}
+
+	app.keyMode = KeyModeControl
+	assert.Contains(t, app.modeGuideText(), "t 代理测试")
+	assert.Contains(t, app.modeGuideText(), "p 端口探测")
+	assert.Contains(t, app.modeKeyHints(), keyHint{Key: "S", Action: "启动"})
+	assert.Contains(t, app.modeKeyHints(), keyHint{Key: "p", Action: "端口"})
+	assert.Contains(t, app.modeKeyHints(), keyHint{Key: "t", Action: "代理测试"})
+	assert.Equal(t, "名称 升序", app.sortLabel())
+	app.sortField, app.sortDesc = SortPID, true
+	assert.Equal(t, "PID 降序", app.sortLabel())
+}
+
+func TestLanguage_DefaultAndJumpFeedback(t *testing.T) {
+	assert.Equal(t, "中文", (&App{}).tr("中文", "English"))
+	app := testModeApp(t, launchd.NewFake(), modeService{label: "AlphaAgent"})
+	app.cfg.Language = "zh"
+	cmd := app.jumpToInitial('z')
+	require.NotNil(t, cmd)
+	assert.Equal(t, "没有以 Z 开头的服务", cmd().(toastMsg).text)
+	app.cfg.Language = "en"
+	cmd = app.jumpToInitial('z')
+	require.NotNil(t, cmd)
+	assert.Equal(t, "no service starts with Z", cmd().(toastMsg).text)
+}
+
 type modeService struct {
 	label string
 	pid   int
 }
 
-func testModeApp(fake *launchd.FakeController, specs ...modeService) *App {
+func testModeApp(t *testing.T, fake *launchd.FakeController, specs ...modeService) *App {
+	t.Helper()
 	cfg := config.Defaults()
+	cfg.Language = "en"
 	services := make([]*discover.Service, 0, len(specs))
 	for _, spec := range specs {
 		services = append(services, testService(spec.label))
 	}
 	app := NewApp(cfg, "", fake, services)
+	app.restoreStore = restore.New(filepath.Join(t.TempDir(), "restore.json"))
 	for i, s := range services {
 		st := &launchd.Status{
 			Label:   s.Label,
@@ -112,6 +157,7 @@ func testModeApp(fake *launchd.FakeController, specs ...modeService) *App {
 		}
 		fake.Set(s.Label, st)
 		app.statuses[s.Label] = st
+		app.statusUpdatedAt[s.Label] = time.Now()
 	}
 	return app
 }

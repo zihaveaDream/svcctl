@@ -1,15 +1,24 @@
 package launchd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 type realController struct{}
+
+const (
+	launchctlQueryTimeout    = 3 * time.Second
+	launchctlMutationTimeout = 30 * time.Second
+	statusWorkerLimit        = 4
+)
 
 // New returns a Controller that shells out to launchctl.
 func New() Controller {
@@ -42,8 +51,7 @@ func targetDomain(t Target) string {
 }
 
 func (r *realController) Status(target Target) (*Status, error) {
-	cmd := exec.Command("launchctl", "print", targetName(target))
-	out, err := cmd.CombinedOutput()
+	out, err := commandOutput(launchctlQueryTimeout, "launchctl", "print", targetName(target))
 	if err != nil {
 		// "Could not find service" -> treat as stopped, no error
 		if strings.Contains(string(out), "Could not find service") ||
@@ -58,12 +66,66 @@ func (r *realController) Status(target Target) (*Status, error) {
 }
 
 func (r *realController) IsEnabled(target Target) (bool, error) {
-	cmd := exec.Command("launchctl", "print-disabled", targetDomain(target))
-	out, err := cmd.CombinedOutput()
+	out, err := commandOutput(launchctlQueryTimeout, "launchctl", "print-disabled", targetDomain(target))
 	if err != nil {
 		return false, fmt.Errorf("print-disabled: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return parseEnabled(target.Label, string(out)), nil
+}
+
+// Snapshot gets all service states with bounded concurrency and reads the
+// disabled-service table only once per launchd domain. The old per-service
+// Status/IsEnabled API remains available for targeted refreshes and callers
+// that do not need a bulk snapshot.
+func (r *realController) Snapshot(targets []Target) map[string]*Status {
+	result := make(map[string]*Status, len(targets))
+	if len(targets) == 0 {
+		return result
+	}
+
+	disabledOutput := make(map[Domain]string, 2)
+	seenDomain := make(map[Domain]bool, 2)
+	for _, target := range targets {
+		if seenDomain[target.Domain] {
+			continue
+		}
+		seenDomain[target.Domain] = true
+		out, err := commandOutput(launchctlQueryTimeout, "launchctl", "print-disabled", targetDomain(target))
+		if err == nil {
+			disabledOutput[target.Domain] = string(out)
+		}
+	}
+
+	statuses := make([]*Status, len(targets))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(statusWorkerLimit, len(targets)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				target := targets[index]
+				status, err := r.Status(target)
+				if err != nil {
+					status = &Status{Label: target.Label, Target: target, State: StateUnknown, Enabled: true}
+				}
+				if out, ok := disabledOutput[target.Domain]; ok {
+					status.Enabled = parseEnabled(target.Label, out)
+				}
+				statuses[index] = status
+			}
+		}()
+	}
+	for index := range targets {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+
+	for index, target := range targets {
+		result[target.Key()] = statuses[index]
+	}
+	return result
 }
 
 func parseEnabled(label, out string) bool {
@@ -145,8 +207,7 @@ func runLaunchctl(target Target, mutate bool, args ...string) error {
 	if target.Domain == DomainSystem && mutate && os.Geteuid() != 0 {
 		return runPrivilegedLaunchctl(args...)
 	}
-	cmd := exec.Command("launchctl", args...)
-	out, err := cmd.CombinedOutput()
+	out, err := commandOutput(launchctlMutationTimeout, "launchctl", args...)
 	if err != nil {
 		return fmt.Errorf("launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
@@ -160,11 +221,24 @@ func runPrivilegedLaunchctl(args ...string) error {
 	}
 	script := fmt.Sprintf("do shell script %q with administrator privileges", strings.Join(parts, " "))
 	cmd := exec.Command("osascript", "-e", script)
+	cmd.WaitDelay = 250 * time.Millisecond
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("admin launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func commandOutput(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 250 * time.Millisecond
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	return out, err
 }
 
 func shellQuote(s string) string {
@@ -176,6 +250,7 @@ func shellQuote(s string) string {
 
 // Compile-time guarantee.
 var _ Controller = (*realController)(nil)
+var _ Snapshotter = (*realController)(nil)
 
 // Sentinel error placeholder for completeness.
 var ErrNotImplemented = errors.New("not implemented")

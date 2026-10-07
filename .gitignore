@@ -1,4 +1,5 @@
 svcctl
+svcctl-v*
 *.test
 *.out
 .DS_Store

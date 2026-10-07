@@ -75,11 +75,11 @@ func readLogLine(label string, ch <-chan string) tea.Cmd {
 
 func (a *App) renderLogs() string {
 	s := a.current()
-	title := "logs"
+	title := a.tr("日志", "Logs")
 	if s != nil {
 		title = s.Display + " — " + a.logSource + ".log"
 	}
 	body := strings.Join(a.logBuf, "\n")
-	hint := styleStatusBar.Render("[f] toggle stdout/stderr   [q/Esc] back")
+	hint := styleStatusBar.Render(a.tr("[f] 切换标准输出/错误日志   [q/Esc] 返回", "[f] toggle stdout/stderr   [q/Esc] back"))
 	return a.renderFrame(title + "\n\n" + body + "\n" + hint)
 }

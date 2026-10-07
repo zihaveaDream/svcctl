@@ -95,3 +95,12 @@ type Controller interface {
 	Disable(target Target) error
 	Restore(record RestoreRecord) error
 }
+
+// Snapshotter is an optional bulk status capability. The real launchctl
+// controller implements it so a UI refresh can share print-disabled results
+// across services and bound the number of concurrent launchctl processes.
+// Callers must keep a Controller-only fallback for test or third-party
+// implementations.
+type Snapshotter interface {
+	Snapshot(targets []Target) map[string]*Status
+}

@@ -3,17 +3,17 @@ package ui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
 	"svcctl/internal/launchd"
+	"svcctl/internal/probe"
 )
 
 func (a *App) renderDetail(height int) string {
 	_, detailWidth := a.panelWidths()
 	if len(a.services) == 0 {
-		return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render("(no service)")
+		return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(a.tr("（无服务）", "(no service)"))
 	}
 	s := a.services[a.selected]
 	st := a.statuses[s.Label]
@@ -21,58 +21,65 @@ func (a *App) renderDetail(height int) string {
 	valueWidth := detailValueWidth(detailWidth)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n", lipgloss.NewStyle().Bold(true).Render(truncate(s.Display, textWidth)))
-	fmt.Fprintf(&b, "Mode:        %s\n", styleModeInline.Render(a.keyModeLabel()))
-	fmt.Fprintf(&b, "Mode keys:   %s\n", wrapIndented(a.modeGuideText(), valueWidth, "             "))
-	if s.Description != "" {
-		fmt.Fprintf(&b, "About:       %s\n", wrapIndented(s.Description, valueWidth, "             "))
+	field := func(zh, en, value string) {
+		fmt.Fprintf(&b, "%s%s\n", fitText(a.tr(zh, en)+":", 13), truncate(value, valueWidth))
 	}
-	fmt.Fprintf(&b, "Label:       %s\n", truncate(s.Label, valueWidth))
-	fmt.Fprintf(&b, "Domain:      %s\n", truncate(fmt.Sprint(s.Target.WithDefaultLabel(s.Label).Domain), valueWidth))
+	wrappedField := func(zh, en, value string) {
+		fmt.Fprintf(&b, "%s%s\n", fitText(a.tr(zh, en)+":", 13), wrapIndented(value, valueWidth, "             "))
+	}
+	fmt.Fprintf(&b, "%s\n", lipgloss.NewStyle().Bold(true).Render(truncate(s.Display, textWidth)))
+	field("模式", "Mode", styleModeInline.Render(a.keyModeLabel()))
+	wrappedField("模式按键", "Mode keys", a.modeGuideText())
+	if a.serviceOperation != nil && a.serviceOperation.key == serviceKey(s) {
+		field("当前操作", "Operation", styleModeInline.Render(a.serviceOperation.status))
+	}
+	if s.Description != "" {
+		wrappedField("说明", "About", s.Description)
+	}
+	field("标识", "Label", s.Label)
+	field("作用域", "Domain", fmt.Sprint(s.Target.WithDefaultLabel(s.Label).Domain))
 	if st != nil {
-		fmt.Fprintf(&b, "State:       %s\n", truncate(fmt.Sprint(st.State), valueWidth))
-		fmt.Fprintf(&b, "Enabled:     %s\n", truncate(fmt.Sprint(st.Enabled), valueWidth))
+		field("状态", "State", a.stateText(st.State))
+		field("已启用", "Enabled", a.tr(map[bool]string{true: "是", false: "否"}[st.Enabled], fmt.Sprint(st.Enabled)))
 		if st.PID > 0 {
-			fmt.Fprintf(&b, "PID:         %d\n", st.PID)
+			field("PID", "PID", fmt.Sprint(st.PID))
 		}
 		if st.LastExitCode != 0 {
-			fmt.Fprintf(&b, "LastExit:    %d\n", st.LastExitCode)
+			field("退出码", "LastExit", fmt.Sprint(st.LastExitCode))
 		}
 	} else {
-		fmt.Fprintf(&b, "State:       %s\n", truncate(fmt.Sprint(launchd.StateUnknown), valueWidth))
+		field("状态", "State", a.stateText(launchd.StateUnknown))
 	}
 	if len(s.Ports) > 0 {
-		fmt.Fprintf(&b, "Cfg Ports:   %s\n", truncate(fmt.Sprint(s.Ports), valueWidth))
+		field("配置端口", "Cfg Ports", fmt.Sprint(s.Ports))
 	}
 	if ports, ok := a.portsByLabel[s.Label]; ok {
-		fmt.Fprintf(&b, "Live Ports:  %s\n", truncate(fmt.Sprint(ports), valueWidth))
+		field("监听端口", "Live Ports", fmt.Sprint(ports))
 	}
-	if r, ok := a.lastCurl[s.Label]; ok {
-		if r.Err != "" {
-			fmt.Fprintf(&b, "Curl:        %s\n", truncate("ERR "+r.Err, valueWidth))
-		} else {
-			fmt.Fprintf(&b, "Curl:        %s\n", truncate(fmt.Sprintf("HTTP %d  %s", r.HTTPCode, r.Duration.Round(time.Millisecond)), valueWidth))
-		}
+	if r := a.lastProxy[serviceKey(s)]; r != nil {
+		field("代理", "Proxy", probe.MaskProxy(r.Proxy))
+		field("出口 IP", "Exit IP", a.renderProxyIP(r.IP))
+		field("Google", "Google", a.renderProxyCheck(r.Google))
 	}
 	if s.ConfigPath != "" {
-		fmt.Fprintf(&b, "ConfigPath:  %s\n", truncate(s.ConfigPath, valueWidth))
+		field("配置路径", "ConfigPath", s.ConfigPath)
 	}
 	if s.StdoutLog != "" {
-		fmt.Fprintf(&b, "StdoutLog:   %s\n", truncate(s.StdoutLog, valueWidth))
+		field("标准输出", "StdoutLog", s.StdoutLog)
 	}
 	if s.StderrLog != "" {
-		fmt.Fprintf(&b, "StderrLog:   %s\n", truncate(s.StderrLog, valueWidth))
+		field("错误日志", "StderrLog", s.StderrLog)
 	}
 	if s.PlistPath != "" {
-		fmt.Fprintf(&b, "Plist:       %s\n", truncate(s.PlistPath, valueWidth))
+		field("Plist", "Plist", s.PlistPath)
 	}
 	if pm, ok := a.metricsByLabel[s.Label]; ok && pm != nil && pm.Etime != "" {
-		fmt.Fprintf(&b, "Uptime:      %s\n", truncate(pm.Etime, valueWidth))
-		fmt.Fprintf(&b, "CPU:         %s\n", truncate(fmt.Sprintf("%.1f%%", pm.CPUPercent), valueWidth))
-		fmt.Fprintf(&b, "RSS:         %s\n", truncate(humanBytes(pm.RSSBytes), valueWidth))
+		field("运行时长", "Uptime", pm.Etime)
+		field("CPU", "CPU", fmt.Sprintf("%.1f%%", pm.CPUPercent))
+		field("内存", "RSS", humanBytes(pm.RSSBytes))
 	}
 	if preview, ok := a.previewByLabel[s.Label]; ok && len(preview) > 0 {
-		fmt.Fprintf(&b, "\nRecent log:\n")
+		fmt.Fprintf(&b, "\n%s\n", a.tr("最近日志:", "Recent log:"))
 		for _, line := range preview {
 			fmt.Fprintf(&b, "  %s\n", truncate(line, textWidth-2))
 		}
@@ -81,6 +88,17 @@ func (a *App) renderDetail(height int) string {
 	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 	lines = fitPanelLines(lines, fixedPanelContentHeight(styleDetailBox, height))
 	return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(strings.Join(lines, "\n"))
+}
+
+func (a *App) stateText(state launchd.State) string {
+	zh := map[launchd.State]string{
+		launchd.StateRunning: "运行中", launchd.StateStopped: "已停止",
+		launchd.StateCrashed: "异常退出", launchd.StateInvalid: "无效", launchd.StateUnknown: "未知",
+	}[state]
+	if zh == "" {
+		return state.String()
+	}
+	return a.tr(zh, state.String())
 }
 
 func detailTextWidth(panelWidth int) int {
@@ -120,21 +138,7 @@ func humanBytes(n int64) string {
 
 // renderStatusBar renders the bottom key hints.
 func (a *App) renderStatusBar(width int) string {
-	badge := styleModeBadge.Render(a.keyModeLabel())
-	sort := styleModeText.Render("sort:" + a.sortLabel())
-	prefix := badge + " " + sort
-	hintWidth := width - lipgloss.Width(prefix) - 4
-	hints := ""
-	if width <= 0 {
-		hints = renderKeyHints(a.modeKeyHints(), 0)
-	} else if hintWidth > 0 {
-		hints = renderKeyHints(a.modeKeyHints(), hintWidth)
-	}
-	text := prefix
-	if hints != "" {
-		text += "  " + hints
-	}
-	return styleStatusBar.Render(text)
+	return a.renderStatusBarContent(width)
 }
 
 type keyHint struct {
@@ -143,21 +147,5 @@ type keyHint struct {
 }
 
 func renderKeyHints(keys []keyHint, width int) string {
-	var parts []string
-	used := 0
-	for _, key := range keys {
-		rendered := styleKeyCap.Render(key.Key) + styleKeyText.Render(key.Action)
-		renderedWidth := lipgloss.Width(rendered)
-		separator := ""
-		if len(parts) > 0 {
-			separator = "  "
-		}
-		nextWidth := used + lipgloss.Width(separator) + renderedWidth
-		if width > 0 && nextWidth > width {
-			break
-		}
-		parts = append(parts, separator+rendered)
-		used = nextWidth
-	}
-	return strings.Join(parts, "")
+	return wrapKeyHints(keys, width)
 }

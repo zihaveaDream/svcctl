@@ -11,7 +11,8 @@ var (
 	colorAccent  = lipgloss.Color("33")
 	colorSystem  = lipgloss.Color("214") // amber
 
-	styleApp = lipgloss.NewStyle().Padding(0, 1)
+	styleApp     = lipgloss.NewStyle().Padding(0, 1)
+	styleVersion = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 
 	styleListBox = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder()).
@@ -77,6 +78,12 @@ var (
 			Background(colorRunning).
 			Padding(0, 1).
 			Bold(true)
+
+	styleToastPending = lipgloss.NewStyle().
+				Foreground(lipgloss.Color("0")).
+				Background(colorMissing).
+				Padding(0, 1).
+				Bold(true)
 )
 
 // dot returns the state indicator glyph + color.

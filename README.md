@@ -2,7 +2,7 @@
 
 macOS 下用 launchd 跑的服务的终端 TUI 管理器。专治"想重启某个服务但忘了 `launchctl` 命令"、"想看服务日志但找不到 plist 在哪里"这一类痛点。
 
-启动后扫 `~/Library/LaunchAgents`、`/Library/LaunchAgents` 和 `/Library/LaunchDaemons`，把用户级、全局 LaunchAgent 和系统级 daemon 列出来。光标选中按 `S/s/r` 就能起/停/重启；按 `a/d/D/R` 启用、禁用、禁用并关闭、恢复；按 `P` 看耗电/睡眠断言诊断；按 `l` 看日志；按 `e` 用 `$EDITOR` 改服务配置文件、按 `E` 改 svcctl 自己的 config.toml。
+启动后扫 `~/Library/LaunchAgents`、`/Library/LaunchAgents` 和 `/Library/LaunchDaemons`，把用户级、全局 LaunchAgent 和系统级 daemon 列出来。选中服务后按 `c` 进入 CONTROL 模式：`S/s/r` 起/停/重启，`a/d/D/R` 启用、禁用、禁用并关闭、恢复，`p` 探测监听端口，`t` 测试该服务代理的出口 IP 与 Google 连通性，`l` 查看日志，`e/E` 编辑服务/svcctl 配置。NORMAL 或 CONTROL 模式下按 `P` 查看耗电/睡眠断言诊断。
 
 ## 安装
 
@@ -30,12 +30,47 @@ export PATH="$HOME/App/svcctl:$PATH"
 
 ## 键位
 
-### 主屏
+主屏分为 NORMAL、JUMP、CONTROL 三种按键模式，底部按当前模式完整展示功能键，并随宽度换行。启动时处于 NORMAL；服务控制、代理测试、端口探测、日志和编辑操作需先按 `c` 进入 CONTROL。
+
+界面默认使用中文，快捷键保留原字符，例如 `S 启动`、`p 端口`、`t 代理测试`。主屏列表标题紧凑显示当前版本（本版为 `svcctl v0.2.0`），不额外占用一行；也可运行 `svcctl --version` 查看版本。
+
+`v0.2.0` 优化了交互响应：服务启动、停止、重启会立即显示进行中状态并防止重复提交，完成后主动刷新；后台状态轮询会合并启用状态查询且不会重叠堆积；`p` 端口探测会明确提示探测中、未发现、成功或失败；代理结果页可反复按 `t` / `r` 重测，成功后会取消仍在等待的慢速回退探测。
+
+### 主屏通用键
 
 | 键 | 动作 |
 |---|---|
 | `j` / `↓` | 下移光标 |
 | `k` / `↑` | 上移光标 |
+| `?` | 打开可滚动的完整帮助 |
+| `Esc` | 返回 NORMAL |
+| `q` | JUMP/CONTROL 中返回 NORMAL；NORMAL 中退出 |
+| `Ctrl-C` | 退出 |
+
+### NORMAL 模式
+
+| 键 | 动作 |
+|---|---|
+| `f` | 进入 JUMP，按首字母跳转或排序 |
+| `c` | 进入 CONTROL，操作或诊断当前服务 |
+| `P` | 查看 `pmset` 耗电/睡眠断言诊断 |
+| `H` | 切换显示/隐藏未注册（仅扫到 plist、未写进 config.toml 的）服务 |
+
+### JUMP 模式
+
+| 键 | 动作 |
+|---|---|
+| `A-Z` | 跳至对应首字母的可见服务；重复按同一字母在匹配服务间循环。用大写可避开小写 `j/k/n/p/q` 的保留功能 |
+| `n` | 按服务名称排序；再次按下反转顺序 |
+| `p` | 按 PID 排序；再次按下反转顺序 |
+| `Enter` | 进入 CONTROL |
+
+排序后保留原来选中的服务。JUMP 中的 `p` 是 PID 排序，CONTROL 中的 `p` 才是端口探测。
+
+### CONTROL 模式
+
+| 键 | 动作 |
+|---|---|
 | `S` | 启动当前服务（`launchctl bootstrap`） |
 | `s` | 停止当前服务（`launchctl bootout`） |
 | `a` | 启用当前服务（`launchctl enable`） |
@@ -46,12 +81,36 @@ export PATH="$HOME/App/svcctl:$PATH"
 | `l` | 进入全屏日志视图 |
 | `e` | 用 `$EDITOR` 编辑服务自己的配置文件（如 `helen.yaml`） |
 | `E` | 用 `$EDITOR` 编辑 svcctl 的 config.toml |
-| `t` | 用 config.toml 里登记的 proxy 跑一次 curl 测试 |
+| `t` | 测试当前服务实际监听端口的代理可用性，打开结果页显示出口 IP 和 Google 连通性，无需在 svcctl 配置中登记 proxy |
 | `p` | 用 lsof 重新探测当前服务的 TCP LISTEN 端口 |
 | `P` | 查看 `pmset` 耗电/睡眠断言诊断，人类可读摘要在前、原文在后 |
 | `H` | 切换显示/隐藏未注册（仅扫到 plist、未写进 config.toml 的）服务 |
-| `?` | 显示帮助层（按任意键返回） |
-| `q` / `Ctrl-C` | 退出 |
+| `f` | 进入 JUMP |
+
+### 代理测试屏
+
+在服务列表中选中 Hysteria，按 `c`、`t`。svcctl 优先探测该服务进程当前监听的端口（例如 `11802`），尝试 SOCKS5/HTTP 代理，通过这些端口请求 `https://api.ip.sb/ip` 和 `https://www.google.com`，逐项显示出口 IP、Google 的 HTTP 结果、耗时和错误。无法取得监听端口时，依次回退到该服务登记的 `ports`、`proxy`；不会使用其他服务的代理配置。
+
+结果使用颜色区分：绿色表示成功，黄色表示部分成功或等待中，红色表示失败，出口 IP 用青色突出显示，同时保留文字状态，便于快速定位。
+
+| 键 | 动作 |
+|---|---|
+| `r` / `t` | 重新探测并测试同一服务 |
+| `j` / `↓`、`k` / `↑` | 向下/向上滚动结果 |
+| `PageDown` / `PageUp` | 向后/向前翻页 |
+| `Home` / `End` | 滚至开头/末尾 |
+| `q` / `Esc` | 返回主屏 |
+| `Ctrl-C` | 退出 |
+
+### 帮助屏
+
+| 键 | 动作 |
+|---|---|
+| `j` / `↓`、`k` / `↑` | 向下/向上滚动 |
+| `PageDown` / `空格`、`PageUp` | 向后/向前翻页 |
+| `Home` / `End` | 滚至开头/末尾 |
+| `q` / `Esc` / `?` 或其他非滚动键 | 返回主屏 |
+| `Ctrl-C` | 退出 |
 
 ### 耗电诊断屏
 
@@ -91,8 +150,11 @@ export PATH="$HOME/App/svcctl:$PATH"
 
 默认路径 `~/.config/svcctl/config.toml`。所有字段都可省略。
 
+切换界面语言：在配置文件顶层（第一个 `[[service]]` 之前）添加 `language = "zh"`（中文，默认）或 `language = "en"`（英文）。在程序中按 `c`、`E` 编辑 svcctl 配置，保存并退出编辑器后立即应用语言设置；从外部编辑文件则重启 svcctl 生效。两种语言使用相同快捷键；服务自身的名称、描述和日志保留原文。
+
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
+| `language` | string | `"zh"` | 界面语言：`"zh"` 中文或 `"en"` 英文；其他值会报配置错误 |
 | `refresh_interval` | duration string | `"2s"` | 状态轮询周期，最低不建议 < 1s |
 | `log_preview_lines` | int | `5` | 详情面板末尾"最近日志"显示的行数 |
 | `scan_dirs` | []string | `["~/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"]` | 扫 plist 的目录列表。`~` 在默认值里会被展开 |
@@ -102,13 +164,14 @@ export PATH="$HOME/App/svcctl:$PATH"
 | `[[service]].label` | string | 必填 | launchd label，如 `com.r3d.hysteria` |
 | `[[service]].display` | string | 取 label 最后一段 | 列表里显示的友好名 |
 | `[[service]].description` | string | 自动识别或空 | 详情页和选中行显示的人类可读说明，可覆盖自动描述 |
-| `[[service]].ports` | []int | 空 | 该服务期望监听的端口（仅展示用） |
-| `[[service]].proxy` | string | 空 | 按 `t` 触发 curl 测试时使用的代理，例如 `socks5://127.0.0.1:1080` |
+| `[[service]].ports` | []int | 空 | 该服务期望监听的端口；用于展示，`t` 无法取得实际监听端口时也用作测试候选 |
+| `[[service]].proxy` | string | 空 | 可选代理地址（例如 `socks5://127.0.0.1:1080`），供 `--selftest` 使用；`t` 优先当前服务实际监听端口，无可用端口时才回退到本服务的配置。若与实际端口匹配，会保留其协议及认证信息 |
 | `[[service]].config_path` | string | 自动识别 `-c` / `--config` 参数 | 按 `e` 时打开的配置文件路径 |
 
 完整示例：
 
 ```toml
+language = "zh"
 refresh_interval = "2s"
 log_preview_lines = 5
 scan_dirs = ["/Users/r3d/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"]
@@ -139,6 +202,7 @@ proxy = "socks5://127.0.0.1:10808"
 | `svcctl --selftest` | 跑一遍 discover + status + lsof + curl，把结果打到 stdout，用于诊断 |
 | `svcctl --power` | 输出耗电/睡眠断言诊断：先给人类可读摘要，再给 `pmset` 原文 |
 | `svcctl --help` | 显示用法 |
+| `svcctl --version` / `svcctl -v` | 显示版本号 |
 
 ## 目录约定
 
@@ -172,6 +236,6 @@ proxy = "socks5://127.0.0.1:10808"
 
 服务状态显示 `unknown`？通常是 launchd 那边还没注册——按 `S` 让 svcctl `bootstrap` 一次。
 
-按 `t` 测代理超时？检查 `proxy` 字段的协议和端口是否和服务实际监听对得上；svcctl 用的就是 `curl -x <proxy> -I https://www.google.com`。
+代理测试：选中服务后按 `c`、`t`，结果页会显示实际测试的端口、出口 IP、Google HTTP 结果和错误。若没有监听端口，先检查该服务是否在运行，可按 `p` 刷新端口。若端口已监听但测试失败，检查服务自身的 SOCKS5/HTTP 配置、上游连接及目标站点可达性；无需修改 svcctl 的 `proxy` 字段。
 
 更多键位详情，运行时按 `?`。

@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	defaultLanguage        = "zh"
 	defaultRefreshInterval = 2 * time.Second
 	defaultLogPreviewLines = 5
 )
@@ -36,6 +37,7 @@ type Service struct {
 }
 
 type Config struct {
+	Language         string
 	RefreshInterval  time.Duration
 	LogPreviewLines  int
 	ScanDirs         []string
@@ -45,6 +47,7 @@ type Config struct {
 }
 
 type rawConfig struct {
+	Language         string    `toml:"language"`
 	RefreshInterval  string    `toml:"refresh_interval"`
 	LogPreviewLines  int       `toml:"log_preview_lines"`
 	ScanDirs         []string  `toml:"scan_dirs"`
@@ -60,12 +63,16 @@ func Read(path string) (*Config, error) {
 	}
 
 	cfg := &Config{
+		Language:         raw.Language,
 		RefreshInterval:  defaultRefreshInterval,
 		LogPreviewLines:  defaultLogPreviewLines,
 		ScanDirs:         raw.ScanDirs,
 		ExcludePrefixes:  raw.ExcludePrefixes,
 		ShowUnregistered: true,
 		Services:         raw.Services,
+	}
+	if err := validateLanguage(cfg.Language); err != nil {
+		return nil, err
 	}
 
 	if raw.RefreshInterval != "" {
@@ -97,8 +104,11 @@ func Defaults() *Config {
 	return cfg
 }
 
-// applyDefaults populates zero-valued scan/exclude fields with sane defaults.
+// applyDefaults populates zero-valued language/scan/exclude fields with defaults.
 func applyDefaults(cfg *Config) {
+	if cfg.Language == "" {
+		cfg.Language = defaultLanguage
+	}
 	if len(cfg.ScanDirs) == 0 {
 		if home, err := os.UserHomeDir(); err == nil {
 			cfg.ScanDirs = []string{
@@ -130,16 +140,23 @@ func DefaultPath() (string, error) {
 
 // Write serializes cfg to path, creating parent dirs as needed.
 func Write(path string, cfg *Config) error {
+	if err := validateLanguage(cfg.Language); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	showUnreg := cfg.ShowUnregistered
 	raw := rawConfig{
+		Language:         cfg.Language,
 		LogPreviewLines:  cfg.LogPreviewLines,
 		ScanDirs:         cfg.ScanDirs,
 		ExcludePrefixes:  cfg.ExcludePrefixes,
 		ShowUnregistered: &showUnreg,
 		Services:         cfg.Services,
+	}
+	if raw.Language == "" {
+		raw.Language = defaultLanguage
 	}
 	if cfg.RefreshInterval > 0 {
 		raw.RefreshInterval = cfg.RefreshInterval.String()
@@ -151,4 +168,13 @@ func Write(path string, cfg *Config) error {
 	defer f.Close()
 	enc := toml.NewEncoder(f)
 	return enc.Encode(raw)
+}
+
+func validateLanguage(language string) error {
+	switch language {
+	case "", "zh", "en":
+		return nil
+	default:
+		return fmt.Errorf("language: unsupported value %q (use zh or en)", language)
+	}
 }

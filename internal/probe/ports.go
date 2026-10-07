@@ -1,23 +1,35 @@
 package probe
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Ports returns TCP LISTEN ports held by pid via lsof.
 func Ports(pid int) ([]int, error) {
+	return PortsContext(context.Background(), pid)
+}
+
+// PortsContext discovers listening ports without DNS resolution and allows the
+// caller to bound or cancel the lsof process.
+func PortsContext(ctx context.Context, pid int) ([]int, error) {
 	if pid <= 0 {
 		return nil, nil
 	}
-	cmd := exec.Command("lsof", "-aP", "-iTCP", "-sTCP:LISTEN", "-p", strconv.Itoa(pid))
+	cmd := exec.CommandContext(ctx, "lsof", "-n", "-aP", "-iTCP", "-sTCP:LISTEN", "-p", strconv.Itoa(pid))
+	cmd.WaitDelay = 250 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("lsof: %w", ctx.Err())
+		}
 		// lsof exits 1 if pid has no listening sockets - normal.
-		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) == 0 {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 && len(ee.Stderr) == 0 {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("lsof: %w", err)

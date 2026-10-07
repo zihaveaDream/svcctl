@@ -5,18 +5,18 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
+	"svcctl/internal/buildinfo"
 	"svcctl/internal/launchd"
 )
 
 func (a *App) renderList(height int) string {
 	width, _ := a.panelWidths()
-	rowWidth := width - 2
-	if rowWidth < 20 {
-		rowWidth = width
-	}
+	rowWidth := max(1, width-styleListBox.GetHorizontalPadding())
 	var lines []string
-	lines = append(lines, lipgloss.NewStyle().Bold(true).Render(fitText("Services", rowWidth)))
+	title := lipgloss.NewStyle().Bold(true).Render("svcctl") + " " + styleVersion.Render(buildinfo.Short())
+	lines = append(lines, fitText(title, rowWidth))
 	for i, s := range a.services {
 		if !s.Registered && !a.showUnregistered {
 			continue
@@ -34,6 +34,9 @@ func (a *App) renderList(height int) string {
 		enabled := ""
 		if st != nil && !st.Enabled {
 			enabled = "off"
+		}
+		if a.serviceOperation != nil && a.serviceOperation.key == serviceKey(s) {
+			enabled = strings.TrimSpace("… " + enabled)
 		}
 		isSystem := s.Target.WithDefaultLabel(s.Label).Domain == launchd.DomainSystem
 		domain := ""
@@ -89,9 +92,7 @@ func serviceRow(marker, display, enabled, domain, pid string, width int, system 
 		return fitText(marker+" "+display, width)
 	}
 	nameWidth := width - lipgloss.Width(marker) - 2 - lipgloss.Width(right)
-	if nameWidth < 6 {
-		nameWidth = 6
-	}
+	nameWidth = max(1, nameWidth)
 	name := fitText(display, nameWidth)
 	if system {
 		name = styleSystemName.Render(name)
@@ -102,7 +103,7 @@ func serviceRow(marker, display, enabled, domain, pid string, width int, system 
 	if padding > 0 {
 		row += strings.Repeat(" ", padding)
 	}
-	return row
+	return truncate(row, width)
 }
 
 func renderSystemRight(right string) string {
@@ -119,23 +120,5 @@ func truncate(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= n {
-		return s
-	}
-	if n == 1 {
-		return "…"
-	}
-	limit := n - 1
-	width := 0
-	var b strings.Builder
-	for _, r := range s {
-		part := string(r)
-		partWidth := lipgloss.Width(part)
-		if width+partWidth > limit {
-			break
-		}
-		b.WriteRune(r)
-		width += partWidth
-	}
-	return b.String() + "…"
+	return ansi.Truncate(s, n, "…")
 }

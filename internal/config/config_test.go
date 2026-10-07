@@ -32,6 +32,7 @@ func TestRead_MinimalConfigUsesDefaults(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 2*time.Second, cfg.RefreshInterval, "default refresh_interval")
+	assert.Equal(t, "zh", cfg.Language, "default language")
 	assert.Equal(t, 5, cfg.LogPreviewLines, "default log_preview_lines")
 	assert.True(t, cfg.ShowUnregistered, "default show_unregistered")
 	assert.NotEmpty(t, cfg.ScanDirs, "default scan_dirs populated")
@@ -84,6 +85,7 @@ func TestWrite_RoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "config.toml")
 
 	src := &Config{
+		Language:         "en",
 		RefreshInterval:  4 * time.Second,
 		LogPreviewLines:  7,
 		ScanDirs:         []string{"/a", "/b"},
@@ -97,6 +99,7 @@ func TestWrite_RoundTrip(t *testing.T) {
 
 	got, err := Read(path)
 	require.NoError(t, err)
+	assert.Equal(t, src.Language, got.Language)
 	assert.Equal(t, src.RefreshInterval, got.RefreshInterval)
 	assert.Equal(t, src.LogPreviewLines, got.LogPreviewLines)
 	assert.Equal(t, src.ScanDirs, got.ScanDirs)
@@ -111,4 +114,34 @@ func TestWrite_CreatesParentDir(t *testing.T) {
 	require.NoError(t, Write(path, &Config{}))
 	_, err := os.Stat(path)
 	require.NoError(t, err)
+}
+
+func TestLanguage_ReadAndWrite(t *testing.T) {
+	assert.Equal(t, "zh", Defaults().Language)
+	for _, language := range []string{"zh", "en"} {
+		t.Run(language, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			cfg := Defaults()
+			cfg.Language = language
+			require.NoError(t, Write(path, cfg))
+			got, err := Read(path)
+			require.NoError(t, err)
+			assert.Equal(t, language, got.Language)
+		})
+	}
+}
+
+func TestLanguage_RejectsUnknownValue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("language = \"fr\"\n"), 0o600))
+	_, err := Read(path)
+	require.ErrorContains(t, err, "language")
+
+	// An invalid in-memory setting must not overwrite an existing configuration.
+	require.NoError(t, os.WriteFile(path, []byte("language = \"en\"\n"), 0o600))
+	err = Write(path, &Config{Language: "fr"})
+	require.ErrorContains(t, err, "language")
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "language = \"en\"\n", string(contents))
 }

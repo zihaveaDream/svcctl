@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"svcctl/internal/buildinfo"
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
@@ -19,11 +20,15 @@ Usage:
   svcctl --init       generate ~/.config/svcctl/config.toml from current LaunchAgents
   svcctl --selftest   print discover + status + lsof diagnostic snapshot
   svcctl --power      print pmset power/sleep assertion diagnosis
+  svcctl --version    show version
   svcctl --help       show this help`
 
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--version", "-v":
+			fmt.Println(buildinfo.String())
+			return
 		case "--init":
 			if err := runInit(); err != nil {
 				fmt.Fprintln(os.Stderr, "svcctl --init:", err)

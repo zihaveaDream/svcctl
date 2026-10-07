@@ -3,63 +3,78 @@ package ui
 import (
 	"fmt"
 	"strings"
+
+	"svcctl/internal/power"
 )
 
 func (a *App) renderPower() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "耗电诊断\n")
-	fmt.Fprintf(&b, "r 刷新  q/esc 返回\n\n")
+	fmt.Fprintln(&b, a.tr("耗电诊断", "Power diagnostics"))
+	fmt.Fprintln(&b, a.tr("[r] 刷新  [q/Esc] 返回", "[r] refresh  [q/Esc] back"))
+	fmt.Fprintln(&b)
 
 	if a.powerErr != "" {
-		fmt.Fprintf(&b, "错误: %s\n", a.powerErr)
+		fmt.Fprintf(&b, "%s: %s\n", a.tr("错误", "Error"), a.powerErr)
 		return a.renderFrame(b.String())
 	}
 	if a.powerSnapshot == nil {
-		fmt.Fprintf(&b, "正在读取 pmset 快照...\n")
+		fmt.Fprintln(&b, a.tr("正在读取 pmset 快照...", "Reading pmset snapshot..."))
 		return a.renderFrame(b.String())
 	}
 
-	fmt.Fprintf(&b, "人类可读结论\n")
+	fmt.Fprintln(&b, a.tr("诊断结论", "Findings"))
 	for i, item := range a.powerSnapshot.Items {
 		if i >= 8 {
-			fmt.Fprintf(&b, "  ... 还有 %d 条结论未在当前视图展示\n", len(a.powerSnapshot.Items)-i)
+			fmt.Fprintf(&b, a.tr("  ... 还有 %d 条结论未在当前视图展示\n", "  ... %d more findings not shown\n"), len(a.powerSnapshot.Items)-i)
 			break
 		}
-		fmt.Fprintf(&b, "  [%s] %s\n", item.Severity, item.Title)
-		if item.Human != "" {
-			fmt.Fprintf(&b, "       %s\n", wrapIndented(item.Human, viewWidth(a.width)-9, "       "))
+		title, human := a.tr(item.Title, item.TitleEN), a.tr(item.Human, item.HumanEN)
+		fmt.Fprintf(&b, "  [%s] %s\n", a.powerSeverity(item.Severity), title)
+		if human != "" {
+			fmt.Fprintf(&b, "       %s\n", wrapIndented(human, viewWidth(a.width)-9, "       "))
 		}
 		if item.Raw != "" {
-			fmt.Fprintf(&b, "       原文: %s\n", truncate(item.Raw, viewWidth(a.width)-13))
+			fmt.Fprintf(&b, "       %s: %s\n", a.tr("原文", "Raw"), truncate(item.Raw, viewWidth(a.width)-13))
 		}
 	}
 
-	fmt.Fprintf(&b, "\n原始输出: pmset -g assertions\n")
-	for _, line := range limitLines(a.powerSnapshot.RawAssertions, rawLineBudget(a.height)) {
+	fmt.Fprintf(&b, "\n%s: pmset -g assertions\n", a.tr("原始输出", "Raw output"))
+	for _, line := range a.limitPowerLines(a.powerSnapshot.RawAssertions, rawLineBudget(a.height)) {
 		fmt.Fprintf(&b, "  %s\n", truncate(line, viewWidth(a.width)-4))
 	}
 	if strings.TrimSpace(a.powerSnapshot.RawSchedule) != "" {
-		fmt.Fprintf(&b, "\n原始输出: pmset -g sched\n")
-		for _, line := range limitLines(a.powerSnapshot.RawSchedule, 8) {
+		fmt.Fprintf(&b, "\n%s: pmset -g sched\n", a.tr("原始输出", "Raw output"))
+		for _, line := range a.limitPowerLines(a.powerSnapshot.RawSchedule, 8) {
 			fmt.Fprintf(&b, "  %s\n", truncate(line, viewWidth(a.width)-4))
 		}
 	}
 	if strings.TrimSpace(a.powerSnapshot.RawSettings) != "" {
-		fmt.Fprintf(&b, "\n原始输出: pmset -g custom\n")
-		for _, line := range limitLines(a.powerSnapshot.RawSettings, 12) {
+		fmt.Fprintf(&b, "\n%s: pmset -g custom\n", a.tr("原始输出", "Raw output"))
+		for _, line := range a.limitPowerLines(a.powerSnapshot.RawSettings, 12) {
 			fmt.Fprintf(&b, "  %s\n", truncate(line, viewWidth(a.width)-4))
 		}
 	}
 	return a.renderFrame(b.String())
 }
 
-func limitLines(s string, max int) []string {
+func (a *App) powerSeverity(severity power.Severity) string {
+	switch severity {
+	case power.SeverityHigh:
+		return a.tr("高", "High")
+	case power.SeverityMedium:
+		return a.tr("中", "Medium")
+	default:
+		return a.tr("信息", "Info")
+	}
+}
+
+func (a *App) limitPowerLines(s string, max int) []string {
 	if max <= 0 {
 		max = 20
 	}
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	if len(lines) > max {
-		return append(lines[:max], fmt.Sprintf("... 还有 %d 行原文未展示", len(lines)-max))
+		return append(lines[:max], fmt.Sprintf(a.tr("... 还有 %d 行原文未展示", "... %d more raw lines not shown"), len(lines)-max))
 	}
 	return lines
 }

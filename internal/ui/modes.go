@@ -46,6 +46,7 @@ func (a *App) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		return a, a.moveSelection(-1)
 	case "?":
+		a.helpOffset = 0
 		a.mode = ModeHelp
 		return a, nil
 	}
@@ -174,8 +175,9 @@ func (a *App) jumpToInitial(initial rune) tea.Cmd {
 			return a.fetchMetricsAndPreview()
 		}
 	}
+	message := fmt.Sprintf(a.tr("没有以 %s 开头的服务", "no service starts with %s"), strings.ToUpper(string(initial)))
 	return func() tea.Msg {
-		return toastMsg{text: fmt.Sprintf("no service starts with %s", strings.ToUpper(string(initial)))}
+		return toastMsg{text: message}
 	}
 }
 
@@ -289,26 +291,26 @@ func (a *App) keyModeLabel() string {
 }
 
 func (a *App) sortLabel() string {
-	direction := "asc"
+	direction := a.tr("升序", "asc")
 	if a.sortDesc {
-		direction = "desc"
+		direction = a.tr("降序", "desc")
 	}
 	switch a.sortField {
 	case SortPID:
 		return "PID " + direction
 	default:
-		return "name " + direction
+		return a.tr("名称 ", "name ") + direction
 	}
 }
 
 func (a *App) modeGuideText() string {
 	switch a.keyMode {
 	case KeyModeJump:
-		return "A-Z jump/cycle, n sort by name, p sort by PID, enter -> CONTROL, esc/q -> NORMAL"
+		return a.tr("A-Z 首字母跳转/循环，n 名称排序，p PID 排序，enter 进入 CONTROL，esc/q 返回 NORMAL", "A-Z jump/cycle, n sort by name, p sort by PID, enter -> CONTROL, esc/q -> NORMAL")
 	case KeyModeControl:
-		return "S start, s stop, a enable, d disable, D disable+stop, R restore, r restart, f -> JUMP, esc/q -> NORMAL"
+		return a.tr("t 代理测试，p 端口探测；完整操作见下方；f 进入 JUMP，esc/q 返回 NORMAL", "t proxy test, p ports; all actions below; f -> JUMP, esc/q -> NORMAL")
 	default:
-		return "f -> JUMP, c -> CONTROL, j/k move, P power, ? help, q quit"
+		return a.tr("f 进入 JUMP 跳转，c 进入 CONTROL（服务操作、端口、代理、日志、编辑），? 全部快捷键", "f -> JUMP, c -> CONTROL (service actions, ports, proxy, logs, edit), ? all keys")
 	}
 }
 
@@ -316,33 +318,46 @@ func (a *App) modeKeyHints() []keyHint {
 	switch a.keyMode {
 	case KeyModeJump:
 		return []keyHint{
-			{"A-Z", "jump"},
-			{"n", "name sort"},
-			{"p", "PID sort"},
-			{"enter", "control"},
-			{"esc", "normal"},
+			{"A-Z", a.tr("跳转", "jump")},
+			{"n", a.tr("名称排序", "name sort")},
+			{"p", a.tr("PID 排序", "PID sort")},
+			{"enter", a.tr("控制模式", "control")},
+			{"j/k ↑/↓", a.tr("移动", "move")},
+			{"esc/q", a.tr("常规模式", "normal")},
+			{"?", a.tr("帮助", "help")},
+			{"ctrl+c", a.tr("退出", "quit")},
 		}
 	case KeyModeControl:
 		return []keyHint{
-			{"S", "start"},
-			{"s", "stop"},
-			{"a", "enable"},
-			{"d", "disable"},
-			{"D", "disable+stop"},
-			{"R", "restore"},
-			{"r", "restart"},
-			{"f", "jump"},
-			{"esc", "normal"},
+			{"S", a.tr("启动", "start")},
+			{"s", a.tr("停止", "stop")},
+			{"a", a.tr("启用", "enable")},
+			{"d", a.tr("禁用", "disable")},
+			{"D", a.tr("禁用并停止", "disable+stop")},
+			{"R", a.tr("恢复", "restore")},
+			{"r", a.tr("重启", "restart")},
+			{"p", a.tr("端口", "ports")},
+			{"t", a.tr("代理测试", "proxy test")},
+			{"l", a.tr("日志", "logs")},
+			{"e", a.tr("服务配置", "service config")},
+			{"E", a.tr("svcctl 配置", "svcctl config")},
+			{"P", a.tr("耗电诊断", "power")},
+			{"H", a.tr("显示/隐藏", "hide/show")},
+			{"f", a.tr("跳转", "jump")},
+			{"j/k ↑/↓", a.tr("移动", "move")},
+			{"esc/q", a.tr("常规模式", "normal")},
+			{"?", a.tr("帮助", "help")},
+			{"ctrl+c", a.tr("退出", "quit")},
 		}
 	default:
 		return []keyHint{
-			{"f", "jump"},
-			{"c", "control"},
-			{"j/k", "move"},
-			{"H", "hide/show"},
-			{"P", "power"},
-			{"?", "help"},
-			{"q", "quit"},
+			{"f", a.tr("跳转", "jump")},
+			{"c", a.tr("控制模式", "control")},
+			{"j/k ↑/↓", a.tr("移动", "move")},
+			{"H", a.tr("显示/隐藏", "hide/show")},
+			{"P", a.tr("耗电诊断", "power")},
+			{"?", a.tr("帮助", "help")},
+			{"q/ctrl+c", a.tr("退出", "quit")},
 		}
 	}
 }
