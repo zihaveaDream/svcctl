@@ -1,10 +1,18 @@
 <div align="center">
 
+<img src="docs/assets/svcctl.svg" width="88" height="88" alt="svcctl logo" />
+
 # svcctl
 
 **A terminal manager for macOS launchd services**
 
 [简体中文](README.md) · English · [Download for Apple Silicon](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) · [v0.2.0 release](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+
+[![Version v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563a6?style=flat-square)](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+[![Go 1.24.2](https://img.shields.io/badge/Go-1.24.2-007d9c?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Bubble Tea v1.3.10](https://img.shields.io/badge/UI-Bubble%20Tea%20v1.3.10-7257a8?style=flat-square)](go.mod)
+[![Lip Gloss v1.1.0](https://img.shields.io/badge/Style-Lip%20Gloss%20v1.1.0-9a457d?style=flat-square)](go.mod)
+[![macOS arm64](https://img.shields.io/badge/release-macOS%20arm64-34445b?style=flat-square&logo=apple&logoColor=white)](#install)
 
 [Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [Service controls](#service-controls) · [Diagnostics](#diagnostics) · [Configuration](#configuration) · [Commands](#commands-and-troubleshooting) · [Development](#development)
 

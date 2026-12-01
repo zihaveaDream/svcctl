@@ -1,10 +1,18 @@
 <div align="center">
 
+<img src="docs/assets/svcctl.svg" width="88" height="88" alt="svcctl 项目标志" />
+
 # svcctl
 
 **在 macOS 终端管理 launchd 服务**
 
 简体中文 · [English](README.en.md) · [下载 v0.2.0 · Apple Silicon](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+
+[![Version v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563a6?style=flat-square)](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+[![Go 1.24.2](https://img.shields.io/badge/Go-1.24.2-007d9c?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Bubble Tea v1.3.10](https://img.shields.io/badge/UI-Bubble%20Tea%20v1.3.10-7257a8?style=flat-square)](go.mod)
+[![Lip Gloss v1.1.0](https://img.shields.io/badge/Style-Lip%20Gloss%20v1.1.0-9a457d?style=flat-square)](go.mod)
+[![macOS arm64](https://img.shields.io/badge/release-macOS%20arm64-34445b?style=flat-square&logo=apple&logoColor=white)](#安装与首次运行)
 
 [核心功能](#核心功能) · [界面预览](#界面预览) · [安装](#安装与首次运行) · [服务操作](#服务操作) · [诊断与日志](#诊断与日志) · [配置参考](#配置参考) · [命令与排查](#命令行与故障排查) · [开发](#构建与目录)
 
