@@ -8,7 +8,7 @@
 
 - Go 版本以 `go.mod` 为准，当前声明为 `1.24.2`，模块名为 `svcctl`。
 - 实际行为以当前代码和测试为准。`docs/superpowers/` 保存早期设计与实施计划，部分内容已过时，例如“不管理系统 daemon”和旧版 Go 要求。
-- README 的主屏键位说明尚未完整反映模式切换；核对 `internal/ui/modes.go`、`help.go` 和相关测试，不要根据旧说明移除现有行为。
+- 用户文档分为[中文版](README.md)与[英文版](README.en.md)。修改按键时，对照 `internal/ui/modes.go`、`internal/ui/help.go` 和 `internal/ui/modes_test.go`，同步两份 README 的模式、按键与操作结果。
 
 ## 代码导航
 
@@ -28,30 +28,28 @@
 
 ## 构建与验证
 
-### 编译环境（2026-09-04 已验证）
+### 编译环境
 
-- 当前宿主机为 macOS arm64，未找到本机 Go 工具链，不能直接执行 `go build` 或 `make build`。这是当前工具链配置的限制，不应据此认定项目只能在 Linux 上构建。
-- 可用编译器位于 OrbStack 的 `ubuntu` 虚拟机：`/usr/local/go/bin/go`，版本为 `go1.24.2 linux/arm64`。该路径未包含在已检查的非交互式 shell PATH 中，因此构建命令使用绝对路径。
-- **按用户要求，后续编译严格使用 Orb Ubuntu 环境**：显式指定 `orb -m ubuntu`，不要依赖 Orb 默认虚拟机，不要改用 macOS 本机 Go、其他容器或其他虚拟机。环境不可用时报告原因，不自动切换编译环境。
-- 编译目标固定为当前宿主机的 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0`，除非用户明确要求其他目标。Ubuntu 是编译环境，产物必须是 macOS Mach-O，不能用 Linux ELF 覆盖项目二进制。
+维护者构建固定使用 OrbStack 的 `ubuntu` 虚拟机，命令中显式指定 `orb -m ubuntu`，并用绝对路径 `/usr/local/go/bin/go` 调用编译器。环境不可用时报告原因，不自动切换到本机 Go、其他容器或虚拟机。默认目标为 macOS Apple Silicon（`darwin/arm64`），其他架构按用户要求构建。
 
-在 macOS 终端执行以下已验证命令，实际 Go 编译发生在 Ubuntu 中：
+在 macOS 终端进入仓库根目录，再执行：
 
 ```sh
-orb -m ubuntu -w /Users/r3d/App/svcctl sh -lc \
+orb -m ubuntu -w "$PWD" sh -lc \
   'GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 /usr/local/go/bin/go build -mod=readonly -o svcctl .'
 ```
 
-`/Users/r3d/App/svcctl` 在 Ubuntu 中可作为共享项目目录访问，产物直接写入宿主机的 `/Users/r3d/App/svcctl/svcctl`，无需另行复制。
+Ubuntu 通过共享目录将产物写入仓库根目录的 `svcctl`。
 
 编译后在 **macOS 宿主机** 的项目根目录验证：
 
 ```sh
 file svcctl
+./svcctl --version
 ./svcctl --help
 ```
 
-本次验证结果为 `Mach-O 64-bit executable arm64`，`--help` 正常退出。不要在 Ubuntu 中运行这个 macOS 二进制；交互式 TUI 也在宿主机运行。
+默认构建的预期结果为 `Mach-O 64-bit executable arm64`。在 macOS 上核对版本、帮助与交互界面。
 
 ### 开发命令
 
@@ -61,14 +59,14 @@ file svcctl
 | --- | --- |
 | `CGO_ENABLED=0 make build GOOS=darwin GOARCH=arm64` | 在 Ubuntu 编译根目录 `svcctl`；优先使用上方完整 Orb 命令 |
 | `CGO_ENABLED=0 make build GOOS=darwin GOARCH=amd64` | 仅在用户要求 Intel macOS 产物时使用 |
-| `make test` 或 `/usr/local/go/bin/go test ./...` | 运行测试；先处理下述 UI 测试的存储隔离问题 |
+| `make test` 或 `/usr/local/go/bin/go test ./...` | 在 Ubuntu 中运行全量测试 |
 | `/usr/local/go/bin/go test ./internal/config ./internal/discover` | 按本次改动选择相关包验证 |
 | `make test-integration` | 执行 `go test -tags=integration ./...`；当前没有 integration 标签专用测试 |
 | `make fmt` | 对所有包执行 `go fmt`；小改动优先只格式化修改的 Go 文件 |
 
 - Go 代码修改后，格式化修改的文件，运行相关测试并按影响范围执行构建；纯文档修改检查内容和 `git diff --check` 即可。
-- **现有测试副作用**：`internal/ui/modes_test.go` 中的 `TestControlMode_RunsServiceControlKeys` 会执行 `cmdStart()`，其测试辅助函数未隔离默认恢复存储，可能写入 `~/.config/svcctl/restore.json`。运行该测试或全量测试前，应在测试实例上将 `app.restoreStore` 替换为 `restore.New(filepath.Join(t.TempDir(), "restore.json"))`。仅注入模拟控制器不能隔离文件写入。
-- 普通服务控制测试使用 `launchd.NewFake()`；文件写入测试使用临时目录。解析和命令参数测试使用固定样本，避免依赖真实服务状态或外网。
+- 服务控制测试同时隔离 launchd 和恢复文件。`internal/ui/modes_test.go` 的 `testModeApp` 接受 `launchd.NewFake()`，并把 `app.restoreStore` 指向 `t.TempDir()` 下的 `restore.json`。新增服务操作测试可复用该辅助函数。直接构造 `NewApp` 时也应为涉及恢复点的测试显式指定临时存储。
+- 文件写入测试使用临时目录。解析和命令参数测试使用固定样本，避免依赖真实服务状态或外网。
 - `internal/logtail` 的测试会启动本机 `tail`。构建通过不代表 macOS 服务操作已经验证；交付时说明实际运行的检查及未验证部分。
 
 ## 实现约定
