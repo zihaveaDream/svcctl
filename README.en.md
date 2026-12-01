@@ -1,78 +1,112 @@
+<div align="center">
+
 # svcctl
 
-`svcctl` manages macOS `launchd` services from the terminal. Select a LaunchAgent or LaunchDaemon to inspect its PID, CPU usage, memory and recent logs. From the same row you can restart the service, check its listening ports or open its configuration file.
+**A terminal manager for macOS launchd services**
 
-[简体中文](README.md) · [Download for Apple Silicon](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) · [v0.2.0 release](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+[简体中文](README.md) · English · [Download for Apple Silicon](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) · [v0.2.0 release](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
 
-![The Hysteria service selected in CONTROL mode, with PID, port 1080 and recent logs in the detail pane](docs/images/overview-en.png)
+[Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [Service controls](#service-controls) · [Diagnostics](#diagnostics) · [Configuration](#configuration) · [Commands](#commands-and-troubleshooting) · [Development](#development)
 
-The three screenshots use the v0.2.0 interface with sample services, logs and diagnostic results.
+</div>
+
+svcctl reads the LaunchAgent and LaunchDaemon plists on your Mac and shows their current state alongside their configuration and logs. For a local proxy, for example, you can follow its error log, restart the service after editing its config, then test the port its process actually opened. The interface is written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Lip Gloss](https://github.com/charmbracelet/lipgloss). The [Go module](go.mod) specifies Go 1.24.2.
+
+## Features
+
+- **Service discovery.** Start with the plists already on disk. The list distinguishes system daemons from agents in your login session. Register individual labels in TOML to give them recognizable names or keep them visible through the default filters.
+- **Service controls and recovery.** Start a service, stop it, change its enabled setting or restore the state saved before the last change. macOS handles administrator authorization for changes in the system domain.
+- **Process inspection.** Select a row for PID, elapsed time, CPU usage, resident memory and recent logs. Compare the expected ports in your config with the actual TCP listeners reported by `lsof`.
+- **Proxy and sleep diagnostics.** Test SOCKS5 and HTTP proxy listeners from the selected row. Open the power view to identify active sleep assertions, their owners and scheduled wake events across the Mac.
+
+## Screenshots
+
+The v0.2.0 interface is shown with sample services, log lines and diagnostic results. Select an image to view it at full resolution.
+
+[![Hysteria in CONTROL mode, showing its PID, listening port and recent logs](docs/images/overview-en.png)](docs/images/overview-en.png)
+
+| Proxy test | Sleep assertions |
+| :---: | :---: |
+| [![Sample SOCKS5 listener, exit IP and separate HTTP results](docs/images/proxy-en.png)](docs/images/proxy-en.png) | [![DemoSync holding an idle sleep assertion and the matching pmset output](docs/images/power-en.png)](docs/images/power-en.png) |
+| Port 1080 reaches both test sites via SOCKS5. | DemoSync is keeping the system awake during a transfer. |
 
 ## Install
 
-On an **Apple Silicon Mac**, save the executable linked above and the [SHA256 checksum file](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/SHA256SUMS.txt) in the same directory. From that directory, verify the download, install it in your user bin directory and start it:
+Downloading release assets requires access to this repository.
+
+On an **Apple Silicon Mac**, download the [macOS arm64 executable](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) and the [SHA256 checksums](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/SHA256SUMS.txt) into the same directory. Verify and install from that directory:
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt &&
   mkdir -p "$HOME/.local/bin" &&
-  install -m 755 svcctl-v0.2.0-darwin-arm64 "$HOME/.local/bin/svcctl" &&
-  "$HOME/.local/bin/svcctl"
+  install -m 755 svcctl-v0.2.0-darwin-arm64 "$HOME/.local/bin/svcctl"
 ```
-
-To build on an **Intel or Apple Silicon Mac**, use Git and Go 1.24.2 or later:
 
 ```sh
-git clone https://github.com/zihaveaDream/svcctl.git
-cd svcctl
-CGO_ENABLED=0 go build -mod=readonly -o svcctl .
-./svcctl
+export PATH="$HOME/.local/bin:$PATH"
+svcctl --version
+svcctl
 ```
 
-On first launch, `svcctl` scans `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`. The interface defaults to Chinese. To switch to English, add `language = "en"` at the top of the [configuration file](#configuration).
+Add the `export` line to `~/.zshrc` to keep `svcctl` on your path in future terminals. The app starts with its built-in defaults and uses macOS `launchctl`, `ps`, `lsof`, `tail`, `curl` and `pmset`. Select a service with the arrow keys, then press `c` and `p` to check its current TCP listeners. Intel Mac users can [build from source](#development). The UI defaults to Chinese. To use English, set `language = "en"` at the top of the [configuration file](#configuration).
 
-## Manage services
+## Service controls
 
-The service list opens in NORMAL mode. Use `j` and `k` or the arrow keys to move the selection. A green `●` marks a running service, a red `✗` marks a crash and a yellow `⚠` marks a configured service whose plist is missing. For a gray `○`, check the State field in the detail pane.
+### Discovery and state
 
-Press `c` to enter CONTROL mode. Keys are case-sensitive.
+| Plist directory | Services | launchd domain |
+| --- | --- | --- |
+| `~/Library/LaunchAgents` | Agents installed by the current user | `gui/<uid>` |
+| `/Library/LaunchAgents` | Agents installed for all users, viewed in the current login session | `gui/<uid>` |
+| `/Library/LaunchDaemons` | System daemons, marked `sys` | `system` |
 
-| Action on the selected service | Key |
-| --- | --- |
-| Enable and start, stop or restart | `S`, `s`, `r` |
-| Enable, disable or disable and stop | `a`, `d`, `D` |
-| Restore saved state | `R` |
-| List listening TCP ports or test a proxy | `p`, `t` |
-| Follow logs | `l` |
-| Edit the service config or the svcctl config | `e`, `E` |
+The list uses green `●` for running, red `✗` for a stopped process with a nonzero last exit code and yellow `⚠` for a registered label with a missing plist. For a gray `○`, read **State** in the detail pane to distinguish a stopped service from an unknown state. A dimmed name means the service came from the scan and has no entry in the svcctl configuration.
 
-Use `D` to take a running service offline and keep it disabled. Lowercase `d` changes only its enabled setting. Before `S`, `s`, `a`, `d` or `D`, svcctl saves the service's running state, enabled setting and plist path in `~/.config/svcctl/restore.json`. A failed save cancels the operation. `R` restores that state and removes the record on success. `r` restarts the service without writing a restore point. Changes to system daemons require macOS administrator authorization.
+### Main screen
 
-For a long list, press `f` for JUMP mode. Type a capital letter to jump to the first match and repeat it to cycle through the rest. Press `n` to sort by name or `p` to sort by PID. A second press reverses the sort and keeps the same service selected. `Enter` switches to CONTROL. On the main screen, `Esc` returns to NORMAL, `?` opens the key reference and `q` quits from NORMAL.
+The app opens in NORMAL mode. The footer shows the keys for the active mode and wraps to fit the terminal. Keys are case-sensitive.
 
-## Logs and diagnostics
+| Mode | Keys | Action |
+| --- | --- | --- |
+| All three | `j` / `↓`, `k` / `↑` | Select the next or previous visible service |
+| All three | `?`, `Esc`, `q`, `Ctrl-C` | Open help, return to NORMAL, back out one mode (quit from NORMAL), or quit immediately |
+| NORMAL | `f`, `c` | Enter JUMP or CONTROL |
+| NORMAL and CONTROL | `H`, `P` | Toggle unregistered services or open power diagnostics |
+| JUMP | `A–Z` | Jump by initial and repeat to cycle. Uppercase letters avoid reserved lowercase keys |
+| JUMP | `n`, `p`, `Enter` | Sort by name, sort by PID or enter CONTROL. Repeat a sort key to reverse it and retain the selected service |
+| CONTROL | `S`, `s`, `r` | Enable and start, stop or restart the selected service |
+| CONTROL | `a`, `d`, `D`, `R` | Enable, disable, disable and stop, or restore saved state |
+| CONTROL | `p`, `t`, `l` | Query the process's listening ports, test its proxy or follow its logs |
+| CONTROL | `e`, `E`, `f` | Edit the service config, edit svcctl's config or enter JUMP |
 
-**Logs.** In CONTROL, `l` follows the file named in the service's `StandardErrorPath`. Press `f` to switch between stderr and stdout, and `q` to return. If the first log view reports `no log path`, check the stderr entry in the plist. To edit the service's own configuration, press `e`. After a saved change, svcctl offers to restart the service.
+To suspend a background job temporarily, select it, press `c`, then `D`. Lowercase `d` changes the enabled setting and leaves a running process alone. Before `S`, `s`, `a`, `d` or `D`, svcctl records the enabled setting, running state and plist path in `~/.config/svcctl/restore.json`. A failed save aborts the action. `R` restores the saved state for that domain and label, then removes the record on success. Restart (`r`) leaves the restore record intact. Plist contents and service configuration files are outside the restore point.
 
-**Proxy.** Press `t` in CONTROL to test a SOCKS5 or HTTP proxy. svcctl finds the selected process's listening ports with `lsof`. If it finds none, it tries the service's configured `ports`, then its `proxy` URL if the port list is empty. The test requests `https://api.ip.sb/ip` for the exit IP and `https://www.google.com` for HTTPS connectivity. The result shows each request's HTTP status or error and elapsed time. Press `r` or `t` to retry, or `Esc` to cancel and return.
+### Logs and editing
 
-![Proxy test for the sample SOCKS5 listener on port 1080, showing its exit IP and the two HTTP responses](docs/images/proxy-en.png)
+The detail pane reads recent lines from stderr first, then stdout if stderr yields no lines. Press `l` in CONTROL for a live log. The first session opens stderr, requesting the last 200 lines and retaining up to 1,000 lines as new output arrives. `f` switches between the paths in `StandardErrorPath` and `StandardOutPath`. Returning to the list stops the log stream.
 
-**Sleep.** Press `P` in NORMAL or CONTROL to see which processes hold sleep assertions. Each finding includes the corresponding `pmset` line. Scheduled wake events and power settings follow below. Press `r` to refresh, or run `svcctl --power` to print the report from a shell.
+Press `e` to edit the selected service's config in `$EDITOR` (defaults to `vim`, then `nano` if vim is unavailable). The editor runs in the foreground. When it returns after a file change, press `y`, `Y` or `Enter` to restart, or `n`, `N`, `Esc` or `q` to keep the service running. Uppercase `E` opens svcctl's own TOML config and reloads it when you save and exit.
 
-![A sleep assertion held by the sample DemoSync process, followed by the original pmset output](docs/images/power-en.png)
+## Diagnostics
 
-## Changes in v0.2.0
+| View | Data and interpretation | Controls |
+| --- | --- | --- |
+| Proxy test | Tests the selected process's TCP listeners as SOCKS5 or HTTP proxies. Reports the exit IP from `https://api.ip.sb/ip` and the HTTPS result from `https://www.google.com`, with HTTP status, duration or an error for each request. | `t` or `r` retries. `j/k`, arrow keys, `PageUp/PageDown` and `Home/End` scroll. `q/Esc` returns and cancels outstanding work. |
+| Power | Reads `pmset -g assertions` to identify sleep assertions and their owners. Findings include the corresponding raw lines, followed by available output from `pmset -g sched` and `pmset -g custom`. | `r` refreshes the snapshot. `q/Esc` returns. |
+| Logs | Follows the service's configured stderr or stdout file. | `f` switches files. `q/Esc` returns. |
+| Key reference | Lists keys for each mode and screen in the selected language. | `j/k`, arrows, page keys and `Home/End` scroll. Space advances a page. `q/Esc/?` returns. |
 
-- The proxy results screen tests the service's live ports, displays the exit IP and supports retries. A successful test cancels pending fallback probes.
-- Start, stop and restart now show a pending action, ignore repeat requests while it runs and refresh the service's status when it finishes. Port checks distinguish an empty listener list from a failed lookup.
-- The interface supports English and Chinese. Change `language` through CONTROL → `E` to apply the setting when you leave the editor.
+Proxy testing starts with the selected service's live listening ports. If discovery yields none, it uses that service's configured `ports`. If that list is empty, it uses its `proxy` URL. A loopback proxy URL matching a discovered port can supply the protocol and credentials. The results screen masks credentials.
 
 ## Configuration
 
-`svcctl --init` creates `~/.config/svcctl/config.toml` from the current user's LaunchAgents and refuses to overwrite an existing file. For a minimal English configuration, `language = "en"` is sufficient. Place it before the first `[[service]]` entry.
+Run `svcctl --init` to create `~/.config/svcctl/config.toml`. Put top-level settings before the first `[[service]]` table. For example, this registers a local proxy by the exact `Label` in its plist:
 
 ```toml
 language = "en"
+refresh_interval = "2s"
+log_preview_lines = 5
+show_unregistered = true
 
 [[service]]
 label = "org.example.hysteria"
@@ -83,29 +117,85 @@ proxy = "socks5h://127.0.0.1:1080"
 config_path = "/Users/demo/.config/hysteria/client.yaml"
 ```
 
-Use the `Label` from the service's plist and an absolute path for `config_path`. `display` overrides the name derived from the label. `description` overrides the detected description. If `config_path` is omitted, svcctl looks for a config argument such as `-c` or `--config` in the plist. In CONTROL, `E` opens svcctl's own config in `$EDITOR` and applies changes on return. Restart svcctl after editing the file outside the program.
-
-| Top-level setting | Default | Purpose |
+| Top-level key | Default | Meaning |
 | --- | --- | --- |
-| `language` | `"zh"` | Interface language, `"zh"` or `"en"` |
-| `refresh_interval` | `"2s"` | Time between status polls |
-| `log_preview_lines` | `5` | Log lines shown in the detail pane |
-| `show_unregistered` | `true` | Include services discovered from plists without a `[[service]]` entry |
-| `scan_dirs` | The three launchd directories listed under Install | Directories to scan for plists |
-| `exclude_prefixes` | List below | Skip unregistered services whose labels start with these prefixes |
+| `language` | `"zh"` | Interface language, Chinese (`zh`) or English (`en`) |
+| `refresh_interval` | `"2s"` | Interval between background status polls |
+| `log_preview_lines` | `5` | Recent lines shown in the detail pane |
+| `show_unregistered` | `true` | Show services discovered from plists even if they have no config entry |
+| `scan_dirs` | The [three launchd directories](#discovery-and-state) | Directories to scan for plists. Use absolute paths for custom entries |
+| `exclude_prefixes` | Prefixes below | Omit unregistered labels with matching prefixes |
 
-The default prefixes are `com.apple.`, `com.google.`, `com.adobe.`, `com.microsoft.`, `com.oracle.`, `com.docker.` and `homebrew.mxcl.`. To include a particular Homebrew service, add its label in a `[[service]]` entry. Press `H` in NORMAL or CONTROL to hide or show the unregistered services that passed the filter. An empty `scan_dirs` or `exclude_prefixes` array selects the defaults.
+The default excluded prefixes are `com.apple.`, `com.google.`, `com.adobe.`, `com.microsoft.`, `com.oracle.`, `com.docker.` and `homebrew.mxcl.`. An empty or omitted `scan_dirs` or `exclude_prefixes` array selects its defaults. To include a particular Homebrew service, register its label explicitly. The `H` key changes visibility after filtering.
 
-## Shell commands
+| Service key | Meaning |
+| --- | --- |
+| `label` | Match an existing launchd item by its plist label |
+| `display`, `description` | Override the name derived from the final label component and the description detected from the service |
+| `ports` | Expected ports for display and for proxy tests when live listeners are unavailable |
+| `proxy` | Optional proxy URL for `--selftest` and the interactive test's fallback |
+| `config_path` | Absolute path opened by `e`. Otherwise svcctl checks program arguments such as `-c` and `--config` |
 
-| Command | Output or action |
+Config changes saved with CONTROL → `E` take effect on return to the TUI. Restart svcctl after editing the file from another application.
+
+## Commands and troubleshooting
+
+| Command | Result |
 | --- | --- |
 | `svcctl` | Open the service list |
-| `svcctl --init` | Create the initial configuration |
-| `svcctl --selftest` | Print service status, ports and process metrics. Send a curl request for each configured proxy. |
-| `svcctl --power` | Print sleep findings and raw `pmset` output |
-| `svcctl --version` or `svcctl -v` | Print the version |
-| `svcctl --help` | List command-line options |
+| `svcctl --init` | Create an initial config from the current user's LaunchAgents. An existing file is preserved |
+| `svcctl --selftest` | Print service status, port and process details. Services with a configured `proxy` also make a curl request to Google |
+| `svcctl --power` | Print sleep diagnostics and the raw pmset snapshot |
+| `svcctl --version` / `-v` | Print `svcctl v0.2.0` for this release |
+| `svcctl --help` / `-h` | List command-line options |
+
+| Symptom | Where to look |
+| --- | --- |
+| A service is absent or shows `⚠` | Check its plist directory and `Label`. Review prefix exclusions and the `H` toggle. A warning icon means the configured label has no matching plist. |
+| The state is unknown | Query launchd directly with `launchctl print "gui/$(id -u)/<label>"` or, for a system daemon, `launchctl print "system/<label>"`. Replace `<label>` with the actual label. |
+| Logs report `no log path` | The initial log view opens stderr. Check `StandardErrorPath` and access to the file, then check `StandardOutPath` for the alternate stream. |
+| A port is open but the proxy check fails | A TCP listener can be an ordinary application server. Check the selected service's proxy protocol, upstream connection and the two test sites in the result view. |
+| The editor reports `no config_path` | Supply the service config's absolute path in its TOML entry, or check the config argument in its plist. |
+
+## Development
+
+For a native build on an Intel or Apple Silicon Mac, use Git and a Go toolchain that supports the module's Go 1.24.2 requirement:
+
+```sh
+git clone https://github.com/zihaveaDream/svcctl.git
+cd svcctl
+CGO_ENABLED=0 go build -mod=readonly -o svcctl .
+./svcctl
+```
+
+The project's maintainer builds in OrbStack Ubuntu and tests the macOS binary on the host. From the repository root on macOS:
+
+```sh
+orb -m ubuntu -w "$PWD" /usr/local/go/bin/go test ./...
+orb -m ubuntu -w "$PWD" sh -lc \
+  'GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 /usr/local/go/bin/go build -mod=readonly -o svcctl .'
+file svcctl
+./svcctl --version
+./svcctl --help
+```
+
+The expected artifact is an arm64 Mach-O executable. Service-control tests use a fake launchd controller and temporary restore-point files. See the [repository guide](AGENTS.md) for the build environment and test conventions.
+
+| Source | Responsibility |
+| --- | --- |
+| [main.go](main.go), [cmd_init.go](cmd_init.go), [cmd_selftest.go](cmd_selftest.go), [cmd_power.go](cmd_power.go) | CLI entry, TUI startup and standalone commands |
+| [internal/config](internal/config), [internal/discover](internal/discover) | Read TOML settings, scan plists and match configured labels |
+| [internal/launchd](internal/launchd), [internal/restore](internal/restore) | Query and control services, persist restore points |
+| [internal/probe](internal/probe), [internal/logtail](internal/logtail), [internal/power](internal/power) | Query ports and metrics, test proxies, follow logs and collect pmset output |
+| [internal/ui](internal/ui), [internal/buildinfo](internal/buildinfo) | Terminal screens, key handling and version display |
+| [docs/images](docs/images) | README images and their demo-data provenance |
+
+## Changes in v0.2.0
+
+- The proxy results view uses live ports, reports both checks and supports retries. When a working candidate is selected, pending fallback probes are cancelled.
+- Start, stop and restart display their pending state, reject repeated requests while busy and refresh on completion. Port discovery distinguishes an empty result from a failed lookup.
+- Background polling reads the enabled-state table once per domain per snapshot and skips a periodic refresh while one is still running.
+- The UI supports Chinese and English. Saving a language change from inside the app updates labels and help on return from the editor.
 
 ## Acknowledgments
 
