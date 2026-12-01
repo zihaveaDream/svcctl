@@ -67,7 +67,7 @@ v0.2.0 改进了代理诊断和服务操作反馈。下表也列出了日常管�
 
 ### 在 Apple Silicon Mac 上运行
 
-打开 [GitHub Releases](https://github.com/zihaveaDream/svcctl/releases)，在 v0.2.0 的 **Assets** 中查找 `svcctl-v0.2.0-darwin-arm64` 和 `SHA256SUMS.txt`。如果能看到这两个附件，将它们下载到同一目录，在该目录打开终端运行：
+从 [v0.2.0 Release](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0) 下载 [Apple Silicon 可执行文件](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) 和 [SHA256 校验清单](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/SHA256SUMS.txt)。将两个文件放进同一目录，在该目录执行：
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt &&

@@ -67,7 +67,7 @@ Version 0.2.0 improves proxy diagnostics and feedback during service operations.
 
 ### Run on an Apple Silicon Mac
 
-Open [GitHub Releases](https://github.com/zihaveaDream/svcctl/releases) and look under **Assets** for v0.2.0. If `svcctl-v0.2.0-darwin-arm64` and `SHA256SUMS.txt` are available, download both into the same directory and run these commands there:
+Download the [Apple Silicon executable](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) and the [SHA256 checksum file](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/SHA256SUMS.txt) from the [v0.2.0 release](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0). Save both files in the same directory, then run:
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt &&
