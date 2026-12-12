@@ -30,6 +30,29 @@ func (a *App) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if a.searching && msg.Type != tea.KeyCtrlC {
 		return a, a.searchKey(msg)
 	}
+	// Bubble Tea can group consecutive printable keys into one event.
+	// Only unpack pure navigation, never pasted text or service actions.
+	if msg.Type == tea.KeyRunes && !msg.Alt && !msg.Paste && len(msg.Runes) > 1 {
+		pos := sort.SearchInts(a.visible, a.selected)
+		if pos == len(a.visible) {
+			return a, nil
+		}
+		for _, r := range msg.Runes {
+			switch r {
+			case 'j':
+				pos = min(pos+1, len(a.visible)-1)
+			case 'k':
+				pos = max(0, pos-1)
+			default:
+				return a, nil
+			}
+		}
+		if a.visible[pos] == a.selected {
+			return a, nil
+		}
+		a.selected = a.visible[pos]
+		return a, a.selectionChanged()
+	}
 	switch msg.String() {
 	case "ctrl+c":
 		return a, tea.Quit
