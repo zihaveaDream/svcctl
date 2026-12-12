@@ -206,3 +206,26 @@ func TestMerge_BuiltinDetails(t *testing.T) {
 		require.Contains(t, s.DescriptionFor("zh"), tc.chinese)
 	}
 }
+
+func TestMerge_DecoderErrorPreservesKnownLabel(t *testing.T) {
+	const label = "org.example.demo"
+	const identity = "<key>Label</key><string>" + label + "</string>"
+	const invalid = "<key>ProgramArguments</key><string>wrong type</string>"
+	for _, body := range []string{invalid + identity, identity + invalid} {
+		dir := t.TempDir()
+		good, bad := filepath.Join(dir, "good.plist"), filepath.Join(dir, "bad.plist")
+		for path, fields := range map[string]string{good: identity + "<key>Program</key><string>/usr/bin/true</string>", bad: body} {
+			require.NoError(t, os.WriteFile(path, []byte(`<?xml version="1.0"?><plist version="1.0"><dict>`+fields+"</dict></plist>"), 0600))
+		}
+		plists, err := Scan(dir)
+		require.NoError(t, err)
+		require.Len(t, plists, 2)
+		services := Merge(plists, config.Defaults())
+		require.Len(t, services, 1)
+		require.False(t, services[0].Operable())
+		require.Equal(t, []string{bad, good}, services[0].Sources)
+		require.Contains(t, plists[0].LoadError, bad)
+		require.Contains(t, plists[0].LoadError, label)
+		require.Error(t, ValidateSource(launchd.UserTarget(label), bad))
+	}
+}
