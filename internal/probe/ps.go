@@ -1,10 +1,12 @@
 package probe
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type ProcMetrics struct {
@@ -15,11 +17,22 @@ type ProcMetrics struct {
 
 // Metrics returns CPU/RSS/etime for pid. Empty values + nil error if pid 0.
 func Metrics(pid int) (*ProcMetrics, error) {
+	return MetricsContext(context.Background(), pid)
+}
+
+// MetricsContext limits each ps query, including when a caller has no deadline.
+func MetricsContext(ctx context.Context, pid int) (*ProcMetrics, error) {
 	if pid <= 0 {
 		return &ProcMetrics{}, nil
 	}
-	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=,etime=")
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=,etime=")
+	cmd.WaitDelay = 250 * time.Millisecond
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("ps: %w", ctx.Err())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}

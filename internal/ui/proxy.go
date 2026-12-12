@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 
 func (a *App) cmdCurlTest() tea.Cmd {
 	s := a.current()
-	if s == nil {
+	if s == nil || s.Missing || s.LoadError != "" || len(s.Sources) > 1 || s.PlistPath == "" || (a.mode == ModeProxy && serviceKey(s) != a.proxyServiceKey) {
 		return func() tea.Msg { return toastMsg{text: "no service selected", err: true} }
 	}
 	a.cancelProxyTest()
@@ -36,7 +37,7 @@ func (a *App) cmdCurlTest() tea.Cmd {
 	return func() tea.Msg {
 		defer cancel()
 		m := probeServiceProxy(ctx, pid, configuredPorts, configuredProxy,
-			func(pid int) ([]int, error) { return probe.PortsContext(ctx, pid) }, probe.TestProxy)
+			func(pid int) (probe.Listeners, error) { return probe.ListenersContext(ctx, pid) }, probe.TestProxy)
 		m.runID, m.key, m.label, m.version, m.pid = runID, key, label, version, pid
 		return m
 	}
@@ -45,17 +46,23 @@ func (a *App) cmdCurlTest() tea.Cmd {
 // Live listeners take precedence over optional metadata in svcctl config.
 // Dependencies are passed explicitly so tests never probe real user services.
 func probeServiceProxy(ctx context.Context, pid int, configuredPorts []int, configuredProxy string,
-	portsFn func(int) ([]int, error),
+	listenersFn func(int) (probe.Listeners, error),
 	testFn func(context.Context, []string, time.Duration) *probe.ProxyTestResult,
 ) proxyTestMsg {
 	m := proxyTestMsg{}
+	var candidates []string
 	if pid > 0 {
-		ports, err := portsFn(pid)
+		listeners, err := listenersFn(pid)
 		if err != nil {
 			m.note = "Port discovery failed: " + err.Error()
-		} else if len(ports) > 0 {
-			m.ports, m.livePorts = ports, true
+		} else if len(listeners) > 0 {
+			m.ports, m.livePorts = listeners.Ports(), true
 			m.note = fmt.Sprintf("Live TCP listeners of selected service (PID %d)", pid)
+			var note string
+			candidates, note = probe.LiveProxyCandidates(listeners, configuredProxy)
+			if note != "" {
+				m.note += "; " + note
+			}
 		} else {
 			m.note = "No live TCP listeners found for selected service"
 		}
@@ -66,15 +73,21 @@ func probeServiceProxy(ctx context.Context, pid int, configuredPorts []int, conf
 		m.result = &probe.ProxyTestResult{Err: err.Error()}
 		return m
 	}
-	if len(m.ports) == 0 {
-		m.ports = append([]int(nil), configuredPorts...)
+	if !m.livePorts {
+		m.ports = slices.Clone(configuredPorts)
+		slices.Sort(m.ports)
+		m.ports = slices.Compact(m.ports)
 		if len(m.ports) > 0 {
 			m.note += "; using this service's configured ports"
 		} else if configuredProxy != "" {
 			m.note += "; using this service's configured proxy"
 		}
+		candidates = probe.ProxyCandidates(m.ports, configuredProxy)
 	}
-	candidates := probe.ProxyCandidates(m.ports, configuredProxy)
+	if m.livePorts && len(candidates) == 0 {
+		m.result = &probe.ProxyTestResult{Err: "No eligible local listener"}
+		return m
+	}
 	if len(candidates) == 0 {
 		m.result = &probe.ProxyTestResult{Err: "No proxy endpoint found. Start the selected service to discover its listening port."}
 		return m

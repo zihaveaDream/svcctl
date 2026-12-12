@@ -94,6 +94,9 @@ func (a *App) proxyMessage(message string) string {
 		return message
 	}
 	return strings.NewReplacer(
+		"No eligible local listener", "没有可用的本机回环监听地址",
+		"unknown listener address or family skipped", "已跳过地址或地址族未知的监听项",
+		"non-loopback listeners skipped", "已跳过非回环监听地址",
 		"Live TCP listeners of selected service (PID ", "当前服务实时 TCP 监听端口 (PID ",
 		"; using this service's configured ports", "；使用该服务配置的端口",
 		"; using this service's configured proxy", "；使用该服务配置的代理",
