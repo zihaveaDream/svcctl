@@ -2,6 +2,8 @@ package probe
 
 import (
 	"context"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,4 +162,72 @@ esac
 	assert.Equal(t, "socks5h://127.0.0.1:11802", result.Proxy)
 	assert.Equal(t, "203.0.113.8", result.IP)
 	assert.Less(t, time.Since(start), time.Second, "a successful preferred protocol should cancel the slow fallback")
+}
+
+func TestProxy_CancellationStopsDispatch(t *testing.T) {
+	for _, mode := range []string{"cancel", "preferred", "reordered"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			candidates := make([]string, 1000)
+			for i := range candidates {
+				candidates[i] = strconv.Itoa(i)
+			}
+			started := make(chan string, 1000)
+			release := make(chan struct{})
+			result := make(chan *ProxyTestResult, 1)
+			go func() {
+				result <- testCandidates(ctx, candidates, 10*time.Second, func(ctx context.Context, key string, timeout time.Duration) *ProxyTestResult {
+					assert.Equal(t, 5*time.Second, timeout)
+					started <- key
+					if key == "0" && mode != "cancel" || mode == "reordered" && key == "1" {
+						<-release
+						return &ProxyTestResult{Proxy: key, IP: "203.0.113.1", Google: &CurlResult{HTTPCode: 204}}
+					}
+					<-ctx.Done()
+					return &ProxyTestResult{Proxy: key, Err: ctx.Err().Error()}
+				})
+			}()
+			require.ElementsMatch(t, []string{"0", "1", "2"}, []string{<-started, <-started, <-started})
+			if mode == "cancel" {
+				cancel()
+			}
+			close(release)
+			select {
+			case best := <-result:
+				require.Equal(t, "0", best.Proxy)
+				require.Equal(t, mode == "cancel", best.Err != "")
+			case <-time.After(2 * time.Second):
+				t.Fatal("in-flight tasks did not finish")
+			}
+			require.Empty(t, started)
+		})
+	}
+}
+
+func TestProxy_PartialScoresUseOriginalOrder(t *testing.T) {
+	candidates := make([]string, 1000)
+	for i := range candidates {
+		candidates[i] = strconv.Itoa(i)
+	}
+	var active, completed atomic.Int32
+	result := testCandidates(context.Background(), candidates, time.Second, func(ctx context.Context, key string, _ time.Duration) *ProxyTestResult {
+		assert.LessOrEqual(t, active.Add(1), int32(3))
+		defer active.Add(-1)
+		completed.Add(1)
+		if key == "0" {
+			return &ProxyTestResult{Proxy: key, Err: "down"}
+		}
+		return &ProxyTestResult{Proxy: key, IP: "203.0.113.1"}
+	})
+	require.Equal(t, "1", result.Proxy)
+	require.Equal(t, int32(1000), completed.Load())
+	require.Zero(t, active.Load())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result = testCandidates(ctx, candidates, time.Second, func(context.Context, string, time.Duration) *ProxyTestResult {
+		t.Error("dispatched after cancellation")
+		return nil
+	})
+	require.Contains(t, result.Err, "canceled")
 }

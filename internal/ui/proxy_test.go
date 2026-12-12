@@ -21,9 +21,9 @@ import (
 func TestServiceProxy_PrefersSelectedLivePort(t *testing.T) {
 	var candidates []string
 	m := probeServiceProxy(context.Background(), 123, []int{1080}, "socks5://127.0.0.1:1080",
-		func(pid int) ([]int, error) {
+		func(pid int) (probe.Listeners, error) {
 			assert.Equal(t, 123, pid)
-			return []int{11802}, nil
+			return probe.Listeners{{Address: "127.0.0.1", Family: "IPv4", Port: 11802}}, nil
 		},
 		func(_ context.Context, proxies []string, timeout time.Duration) *probe.ProxyTestResult {
 			candidates = proxies
@@ -42,7 +42,9 @@ func TestServiceProxy_PrefersSelectedLivePort(t *testing.T) {
 
 func TestServiceProxy_WorksWithoutSvcctlProxy(t *testing.T) {
 	m := probeServiceProxy(context.Background(), 123, nil, "",
-		func(int) ([]int, error) { return []int{11802}, nil },
+		func(int) (probe.Listeners, error) {
+			return probe.Listeners{{Address: "127.0.0.1", Family: "IPv4", Port: 11802}}, nil
+		},
 		func(_ context.Context, candidates []string, _ time.Duration) *probe.ProxyTestResult {
 			assert.Contains(t, candidates, "socks5h://127.0.0.1:11802")
 			assert.Contains(t, candidates, "http://127.0.0.1:11802")
@@ -53,7 +55,7 @@ func TestServiceProxy_WorksWithoutSvcctlProxy(t *testing.T) {
 
 func TestServiceProxy_NoEndpointDoesNotSendTraffic(t *testing.T) {
 	m := probeServiceProxy(context.Background(), 0, nil, "",
-		func(int) ([]int, error) { t.Fatal("must not probe a missing PID"); return nil, nil },
+		func(int) (probe.Listeners, error) { t.Fatal("must not probe a missing PID"); return nil, nil },
 		func(context.Context, []string, time.Duration) *probe.ProxyTestResult {
 			t.Fatal("must not fall back to a global or direct connection")
 			return nil
@@ -63,7 +65,7 @@ func TestServiceProxy_NoEndpointDoesNotSendTraffic(t *testing.T) {
 
 func TestServiceProxy_ConfiguredPortFallbackIsExplicit(t *testing.T) {
 	m := probeServiceProxy(context.Background(), 123, []int{11802}, "",
-		func(int) ([]int, error) { return nil, errors.New("permission denied") },
+		func(int) (probe.Listeners, error) { return nil, errors.New("permission denied") },
 		func(_ context.Context, candidates []string, _ time.Duration) *probe.ProxyTestResult {
 			assert.Contains(t, candidates, "socks5h://127.0.0.1:11802")
 			return &probe.ProxyTestResult{}
@@ -232,6 +234,57 @@ func TestProxyView_LocalizedColoredNarrowLayout(t *testing.T) {
 				view = app.renderProxy()
 				assert.Equal(t, 12, lipgloss.Height(view))
 				assert.LessOrEqual(t, lipgloss.Width(view), width)
+			}
+		})
+	}
+}
+
+func TestProxy_InvalidTargetNeverStarts(t *testing.T) {
+	for _, reason := range []string{"missing", "parse", "conflict", "no-path", "changed"} {
+		t.Run(reason, func(t *testing.T) {
+			app := testModeApp(t, launchd.NewFake(), modeService{label: "Alpha", pid: 123})
+			s := app.current()
+			switch reason {
+			case "missing":
+				s.Missing = true
+			case "parse":
+				s.LoadError = "parse error"
+			case "conflict":
+				s.Sources = []string{"/one", "/two"}
+			case "no-path":
+				s.PlistPath = ""
+			case "changed":
+				app.mode = ModeProxy
+				app.proxyServiceKey = "system/Alpha"
+			}
+			defer app.cancelProxyTest()
+			cmd := app.cmdCurlTest()
+			require.False(t, app.proxyTesting)
+			require.Nil(t, app.proxyCancel)
+			require.True(t, cmd().(toastMsg).err)
+		})
+	}
+}
+
+func TestServiceProxy_IPv6OrNonLoopback(t *testing.T) {
+	for _, address := range []string{"::1", "2001:db8::1"} {
+		t.Run(address, func(t *testing.T) {
+			var got []string
+			m := probeServiceProxy(context.Background(), 42, []int{1234}, "http://user:pass@127.0.0.1:1080", func(pid int) (probe.Listeners, error) {
+				require.Equal(t, 42, pid)
+				return probe.Listeners{{Address: address, Family: "IPv6", Port: 1080}}, nil
+			}, func(_ context.Context, urls []string, _ time.Duration) *probe.ProxyTestResult {
+				got = urls
+				return &probe.ProxyTestResult{}
+			})
+			require.True(t, m.livePorts)
+			require.Equal(t, []int{1080}, m.ports)
+			if address == "::1" {
+				require.Equal(t, []string{"socks5h://[::1]:1080", "http://[::1]:1080"}, got)
+			} else {
+				require.Empty(t, got)
+				require.Contains(t, m.note, "non-loopback")
+				require.Contains(t, m.result.Err, "No eligible")
 			}
 		})
 	}

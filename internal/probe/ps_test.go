@@ -1,7 +1,11 @@
 package probe
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,4 +31,28 @@ func TestParsePsLine_DaysFormat(t *testing.T) {
 func TestParsePsLine_Empty(t *testing.T) {
 	_, _, _, err := parsePsLine("")
 	require.Error(t, err)
+}
+
+func TestMetricsContext(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ps")
+	t.Setenv("PATH", dir)
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n[ \"$*\" = '-p 42 -o %cpu=,rss=,etime=' ] || exit 2\nprintf '0.7 140 01:02:03\\n'\n"), 0700))
+	got, err := Metrics(42)
+	require.NoError(t, err)
+	require.Equal(t, &ProcMetrics{0.7, 140 * 1024, "01:02:03"}, got)
+	_, err = Metrics(77)
+	require.ErrorContains(t, err, "ps:")
+	got, err = MetricsContext(context.Background(), 0)
+	require.NoError(t, err)
+	require.Equal(t, &ProcMetrics{}, got)
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nexec /bin/sleep 10\n"), 0700))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = MetricsContext(ctx, 42)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	ctx, cancel = context.WithCancel(context.Background())
+	cancel()
+	_, err = MetricsContext(ctx, 42)
+	require.ErrorIs(t, err, context.Canceled)
 }
