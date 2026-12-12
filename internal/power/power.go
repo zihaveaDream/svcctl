@@ -102,16 +102,25 @@ var (
 	reProcessAssertion = regexp.MustCompile(`^\s*pid\s+(\d+)\(([^)]+)\):\s+\[[^\]]+\]\s+(?:[0-9:]+\s+)?([A-Za-z0-9_]+)\s+named:\s+"([^"]*)"`)
 	reKernelAssertion  = regexp.MustCompile(`^\s*id=\d+\s+level=(\d+)\s+0x[0-9a-fA-F]+=([^ ]+)\s+.*?description=(.+?)\s+owner=(.+)$`)
 	reKernelSummary    = regexp.MustCompile(`^\s*Kernel Assertions:\s*0x([0-9A-Fa-f]+)(?:=(.*))?\s*$`)
-	reStatusLine       = regexp.MustCompile(`^\s*([A-Za-z0-9_]+)\s+(\d+)\s*$`)
+	reStatusLine       = regexp.MustCompile(`^\s*([A-Za-z0-9_]+)(?:\s*:\s*|\s+)(\d+)\s*$`)
 )
 
 func AnalyzeAssertions(raw string) []Item {
 	var items []Item
 	inactive := 0
 	unknown := 0
+	inStatus := false
 	lines := strings.Split(raw, "\n")
 	for i, line := range lines {
-		if strings.TrimSpace(line) == "" {
+		trimmed := strings.TrimSpace(line)
+		switch trimmed {
+		case "":
+			continue
+		case "Assertion status system-wide:":
+			inStatus = true
+			continue
+		case "Listed by owning process:", "No kernel assertions.", "No kernel assertions":
+			inStatus = false
 			continue
 		}
 		add := func(item Item) {
@@ -162,8 +171,14 @@ func AnalyzeAssertions(raw string) []Item {
 			}
 			continue
 		}
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "pid ") || strings.HasPrefix(trimmed, "Kernel Assertions:") || strings.HasPrefix(trimmed, "id=") {
+		// A malformed assertion must not turn a partial set of zeroes into
+		// an all-clear. Also recognize broken rows in headerless samples.
+		name := strings.Fields(trimmed)[0]
+		if i := strings.IndexAny(name, ":="); i >= 0 {
+			name = name[:i]
+		}
+		_, known := statusItem(name, line)
+		if inStatus || known || strings.HasPrefix(trimmed, "pid ") || strings.HasPrefix(trimmed, "Kernel Assertions:") || strings.HasPrefix(trimmed, "id=") {
 			unknown = i + 1
 		}
 	}
