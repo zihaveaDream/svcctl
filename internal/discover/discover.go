@@ -29,6 +29,9 @@ type Service struct {
 	Registered  bool   // label is present in config.Services
 	Missing     bool   // config entry exists but plist absent
 	LoadError   string // plist parse failed
+	Sources     []string
+	Ambiguous   bool // registered label matches more than one domain
+	Warning     string
 }
 
 // Scan returns all *.plist files in dir, parsed best-effort.

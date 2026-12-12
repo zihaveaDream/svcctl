@@ -32,6 +32,11 @@ type Status struct {
 	Target       Target
 	State        State
 	Enabled      bool
+	EnabledKnown bool
+	Loaded       bool
+	ExitKnown    bool
+	StatusErr    error
+	EnabledErr   error
 	PID          int
 	LastExitCode int
 	StartedAt    time.Time

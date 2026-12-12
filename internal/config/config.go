@@ -44,6 +44,7 @@ type Config struct {
 	ExcludePrefixes  []string
 	ShowUnregistered bool
 	Services         []Service
+	Warnings         []string // Read-time diagnostics, never persisted.
 }
 
 type rawConfig struct {
