@@ -8,9 +8,10 @@ import (
 )
 
 var (
-	reState = regexp.MustCompile(`(?m)^\s*state\s*=\s*(.+?)\s*$`)
-	rePID   = regexp.MustCompile(`(?m)^\s*pid\s*=\s*(\d+)\s*$`)
-	reExit  = regexp.MustCompile(`(?m)^\s*last exit code\s*=\s*(-?\d+)\s*$`)
+	reSourcePath = regexp.MustCompile(`(?m)^[ \t]*path[ \t]*=[ \t]*(.*)$`)
+	reState      = regexp.MustCompile(`(?m)^\s*state\s*=\s*(.+?)\s*$`)
+	rePID        = regexp.MustCompile(`(?m)^\s*pid\s*=\s*(\d+)\s*$`)
+	reExit       = regexp.MustCompile(`(?m)^\s*last exit code\s*=\s*(-?\d+)\s*$`)
 )
 
 // parsePrint converts `launchctl print` output to a Status. Tolerant of
@@ -18,6 +19,12 @@ var (
 func parsePrint(label, out string) *Status {
 	st := &Status{Label: label, State: StateUnknown, Loaded: true}
 
+	if m := reSourcePath.FindStringSubmatch(out); m != nil {
+		st.SourcePath = strings.TrimSpace(m[1])
+		if st.SourcePath == "" {
+			st.StatusErr = fmt.Errorf("launchctl print %s: empty service path", label)
+		}
+	}
 	if m := reState.FindStringSubmatch(out); m != nil {
 		stateStr := strings.TrimSpace(m[1])
 		switch stateStr {

@@ -75,3 +75,18 @@ func TestProcessNameDoesNotOverrideAssertionType(t *testing.T) {
 		require.Contains(t, got[0].HumanEN, tc.kind)
 	}
 }
+
+func TestMixedAssertionsDoNotHideMalformedValues(t *testing.T) {
+	const initial = "Assertion status system-wide:\nUserIsActive 0\n"
+	for _, line := range []string{"PreventSystemSleep ???", "PreventSystemSleep: unknown", "PreventSystemSleep", "PreventSystemSleep -1", "NewAssertion ?"} {
+		items := AnalyzeAssertions(initial + line)
+		require.Len(t, items, 1)
+		require.Contains(t, items[0].Title, "无法判断", line)
+		require.Equal(t, line, items[0].Raw)
+		require.Equal(t, 3, items[0].RawLine)
+	}
+	items := AnalyzeAssertions(initial + "PreventSystemSleep: 1")
+	require.Len(t, items, 1)
+	require.Equal(t, SeverityHigh, items[0].Severity)
+	require.Equal(t, "PreventSystemSleep: 1", items[0].Raw)
+}
