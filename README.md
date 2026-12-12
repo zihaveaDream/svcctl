@@ -6,7 +6,7 @@
 
 **在 macOS 终端管理 launchd 服务**
 
-简体中文 · [English](README.en.md) · [v0.2.1 版本说明](#v021-更新) · [旧版下载 v0.2.0 · Apple Silicon](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+简体中文 · [English](README.en.md) · [v0.2.1 版本说明](#v021-更新) · [下载 · Apple Silicon](https://github.com/zihaveaDream/svcctl/releases)
 
 [![Version v0.2.1](https://img.shields.io/badge/version-v0.2.1-2563a6?style=flat-square)](internal/buildinfo/version.go)
 [![Go 1.24.2](https://img.shields.io/badge/Go-1.24.2-007d9c?style=flat-square&logo=go&logoColor=white)](go.mod)
@@ -20,7 +20,7 @@
 
 svcctl 在同一终端里展示 Mac 上的 launchd 服务、进程和日志。选中一个服务后，可以核对它的作用域、实际监听端口与配置路径，再决定是否启动、停止或恢复。界面使用 Go、[Bubble Tea](https://github.com/charmbracelet/bubbletea) 和 [Lip Gloss](https://github.com/charmbracelet/lipgloss) 构建。
 
-**当前源码为 v0.2.1。** 使用离线自检、组合筛选和日志回看，请从[本版源码构建](#构建与目录)。现有下载附件为 `v0.2.0`，该版本会忽略 `--selftest` 后的 `--offline`，配置了代理时仍会联网。
+**使用 v0.2.1 的离线自检、组合筛选和日志回看**，可[安装 Apple Silicon 版本](#安装与首次运行)或[从源码构建](#构建与目录)。旧版 `v0.2.0` 会忽略 `--selftest` 后的 `--offline`，配置了代理时仍会联网。
 
 ## 核心功能
 
@@ -42,16 +42,27 @@ svcctl 在同一终端里展示 Mac 上的 launchd 服务、进程和日志。�
 
 ## 安装与首次运行
 
-### 使用 v0.2.1
+### 安装 v0.2.1
 
-在包含本版源码的目录按[构建说明](#构建与目录)生成 `svcctl`，在该目录中执行以下命令。第二行只在版本完全匹配时运行离线检查。
+在 [GitHub Releases](https://github.com/zihaveaDream/svcctl/releases) 中选择 `v0.2.1`，将 `svcctl-v0.2.1-darwin-arm64` 和 `SHA256SUMS.txt` 下载到同一目录。进入该目录，校验通过后安装到 `~/.local/bin/svcctl`，替换该路径下的旧版本。
 
 ```sh
-./svcctl --version
-test "$(./svcctl --version)" = 'svcctl v0.2.1' && ./svcctl --selftest --offline
+shasum -a 256 -c SHA256SUMS.txt &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 svcctl-v0.2.1-darwin-arm64 "$HOME/.local/bin/svcctl" &&
+  "$HOME/.local/bin/svcctl" --version
 ```
 
-运行 `./svcctl` 进入主屏。用方向键选中一个正在运行的服务，按 `c` 进入 CONTROL，再按 `p` 查看监听端口。按 `?` 后按 `End` 可查看完整路径和诊断。默认使用中文，在[配置文件](#配置参考)顶部设置 `language = "en"` 可切换英文。
+### 首次运行
+
+安装后运行 `"$HOME/.local/bin/svcctl"` 即可进入主屏。在 zsh 中可用 `export PATH="$HOME/.local/bin:$PATH"` 将安装目录放在命令搜索路径首位。若从[源码构建](#构建与目录)，请在构建目录使用 `./svcctl`。以下命令只在版本完全匹配时运行离线检查。
+
+```sh
+svcctl --version
+test "$(svcctl --version)" = 'svcctl v0.2.1' && svcctl --selftest --offline
+```
+
+进入主屏后，用方向键选中一个正在运行的服务，按 `c` 进入 CONTROL，再按 `p` 查看监听端口。按 `?` 后按 `End` 可查看完整路径和诊断。默认使用中文，在[配置文件](#配置参考)顶部设置 `language = "en"` 可切换英文。
 
 首次启动可以直接使用内置默认值。程序使用 macOS 的 `launchctl`、`lsof`、`ps`、`tail`、`curl` 和 `pmset`。以普通用户运行即可。变更系统 daemon 时由 macOS 请求管理员授权，每次授权最多等待 120 秒。下文的 `svcctl` 指当前使用的程序。如果尚未安装到 `PATH`，请使用 `./svcctl`。
 
@@ -242,7 +253,7 @@ docs/images/         中英文演示图及采集说明
 
 ## v0.2.1 更新
 
-**版本与状态**　2026-12-12 完成本地集成与 macOS Apple Silicon 验收。当前版本可从源码构建，发行附件仍为 v0.2.0。
+**版本与状态**　2026-12-12 完成本地集成与 macOS Apple Silicon 验收。Apple Silicon 发行文件与 `SHA256SUMS.txt` 见 [GitHub Releases](https://github.com/zihaveaDream/svcctl/releases)。
 
 **主要变化**
 

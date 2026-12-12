@@ -6,7 +6,7 @@
 
 **A terminal manager for macOS launchd services**
 
-[简体中文](README.md) · English · [v0.2.1 release notes](#changes-in-v021) · [Previous release for Apple Silicon · v0.2.0](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+[简体中文](README.md) · English · [v0.2.1 release notes](#changes-in-v021) · [Download for Apple Silicon](https://github.com/zihaveaDream/svcctl/releases)
 
 [![Version v0.2.1](https://img.shields.io/badge/version-v0.2.1-2563a6?style=flat-square)](internal/buildinfo/version.go)
 [![Go 1.24.2](https://img.shields.io/badge/Go-1.24.2-007d9c?style=flat-square&logo=go&logoColor=white)](go.mod)
@@ -20,7 +20,7 @@
 
 svcctl reads the LaunchAgent and LaunchDaemon plists on your Mac and shows their current state alongside their configuration and logs. For a local proxy, for example, you can follow its error log, restart the service after editing its config, then test the port its process actually opened. The interface is written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Lip Gloss](https://github.com/charmbracelet/lipgloss). The [Go module](go.mod) specifies Go 1.24.2.
 
-**The current source builds v0.2.1.** [Build this version](#development) for offline diagnostics, combined filters and log scrollback. The downloadable v0.2.0 binary ignores `--offline` after `--selftest` and can still send requests through configured proxies.
+**[Install v0.2.1](#install)** or [build it from source](#development) for offline diagnostics, combined filters and log scrollback. The older v0.2.0 binary ignores `--offline` after `--selftest` and can still send requests through configured proxies.
 
 ## Features
 
@@ -42,16 +42,27 @@ The two `File Relay` rows belong to different domains. Hysteria is running, whil
 
 ## Install
 
-### Start v0.2.1
+### Install v0.2.1
 
-[Build the program](#development) from the current source. From the same directory, check the version and run the local diagnostic. The second command runs the check only if the binary identifies itself as v0.2.1.
+Choose `v0.2.1` on [GitHub Releases](https://github.com/zihaveaDream/svcctl/releases) and download `svcctl-v0.2.1-darwin-arm64` and `SHA256SUMS.txt` into the same directory. From that directory, verify the checksum and install the binary. This replaces any existing copy at `~/.local/bin/svcctl`.
 
 ```sh
-./svcctl --version
-test "$(./svcctl --version)" = 'svcctl v0.2.1' && ./svcctl --selftest --offline
+shasum -a 256 -c SHA256SUMS.txt &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 svcctl-v0.2.1-darwin-arm64 "$HOME/.local/bin/svcctl" &&
+  "$HOME/.local/bin/svcctl" --version
 ```
 
-Run `./svcctl`. Select a running service with the arrow keys, press `c` for CONTROL and `p` to inspect its listeners. Press `?` and then `End` to see full paths and diagnostics. The UI defaults to Chinese. Set `language = "en"` at the top of the [configuration file](#configuration) to switch to English.
+### First run
+
+Start the app with `"$HOME/.local/bin/svcctl"`. In zsh, use `export PATH="$HOME/.local/bin:$PATH"` to put the installation directory first on your path. If you [built from source](#development), use `./svcctl` in the build directory. The second command below runs the offline check only when the version matches.
+
+```sh
+svcctl --version
+test "$(svcctl --version)" = 'svcctl v0.2.1' && svcctl --selftest --offline
+```
+
+Select a running service with the arrow keys, press `c` for CONTROL and `p` to inspect its listeners. Press `?` and then `End` to see full paths and diagnostics. The UI defaults to Chinese. Set `language = "en"` at the top of the [configuration file](#configuration) to switch to English.
 
 The app uses built-in defaults when the file is absent. It calls the macOS tools `launchctl`, `lsof`, `ps`, `tail`, `curl` and `pmset`. Run it as a regular user. macOS requests administrator approval for changes to system daemons. Each authorization request can wait up to 120 seconds. Use `./svcctl` in place of `svcctl` below if the binary is not on your `PATH`.
 
@@ -248,7 +259,7 @@ Expect `Mach-O 64-bit executable arm64` and `svcctl v0.2.1`. See the [repository
 
 **Version and availability**
 
-Local integration and macOS Apple Silicon acceptance checks finished on December 12, 2026. Build v0.2.1 from source. Downloadable assets are for v0.2.0.
+Local integration and macOS Apple Silicon acceptance checks finished on December 12, 2026. Find the Apple Silicon binary and `SHA256SUMS.txt` on [GitHub Releases](https://github.com/zihaveaDream/svcctl/releases).
 
 **Highlights**
 
