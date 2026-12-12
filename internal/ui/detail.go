@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
 	"svcctl/internal/probe"
 )
@@ -14,7 +15,12 @@ func (a *App) renderDetail(height int) string {
 	_, detailWidth := a.panelWidths()
 	s := a.current()
 	if s == nil {
-		return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(a.tr("（无服务）", "(no service)"))
+		lines := a.emptyLines()
+		for i, line := range lines {
+			lines[i] = truncate(line, detailTextWidth(detailWidth))
+		}
+		lines = fitPanelLines(lines, fixedPanelContentHeight(styleDetailBox, height))
+		return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(strings.Join(lines, "\n"))
 	}
 
 	st := a.statuses[serviceKey(s)]
@@ -25,31 +31,38 @@ func (a *App) renderDetail(height int) string {
 	field := func(zh, en, value string) {
 		fmt.Fprintf(&b, "%s%s\n", fitText(a.tr(zh, en)+":", 13), truncate(value, valueWidth))
 	}
-	wrappedField := func(zh, en, value string) {
-		fmt.Fprintf(&b, "%s%s\n", fitText(a.tr(zh, en)+":", 13), wrapIndented(value, valueWidth, "             "))
+	line := func(text string) {
+		fmt.Fprintln(&b, truncate(cleanProxyText(text), textWidth))
 	}
-	fmt.Fprintf(&b, "%s\n", lipgloss.NewStyle().Bold(true).Render(truncate(s.Display, textWidth)))
-	field("模式", "Mode", styleModeInline.Render(a.keyModeLabel()))
-	wrappedField("模式按键", "Mode keys", a.modeGuideText())
+	fmt.Fprintln(&b, lipgloss.NewStyle().Bold(true).Render(truncate(cleanProxyText(s.Display), textWidth)))
+	for _, part := range wrapListHint(cleanProxyText(serviceKey(s)), textWidth, 2) {
+		line(part)
+	}
+	line(a.statusSummary(s))
 	if a.serviceOperation != nil && a.serviceOperation.key == serviceKey(s) {
-		field("当前操作", "Operation", styleModeInline.Render(a.serviceOperation.status))
+		field("当前操作", "Operation", styleModeInline.Render(cleanProxyText(a.serviceOperation.status)))
 	}
-	if s.Description != "" {
-		wrappedField("说明", "About", s.Description)
+	for _, problem := range a.serviceIssues(s) {
+		line(problem)
 	}
-	field("标识", "Label", s.Label)
-	field("作用域", "Domain", fmt.Sprint(s.Target.WithDefaultLabel(s.Label).Domain))
+	for _, summary := range a.recoveryLines(s) {
+		line(summary)
+	}
 	if st != nil {
-		field("状态", "State", a.stateText(st.State))
-		field("已启用", "Enabled", a.tr(map[bool]string{true: "是", false: "否"}[st.Enabled], fmt.Sprint(st.Enabled)))
 		if st.PID > 0 {
 			field("PID", "PID", fmt.Sprint(st.PID))
 		}
-		if st.LastExitCode != 0 {
+		if st.ExitKnown || st.LastExitCode != 0 {
 			field("退出码", "LastExit", fmt.Sprint(st.LastExitCode))
 		}
-	} else {
-		field("状态", "State", a.stateText(launchd.StateUnknown))
+	}
+	field("模式", "Mode", styleModeInline.Render(a.keyModeLabel()))
+	if pm := a.metricsByKey[serviceKey(s)]; pm != nil && pm.Etime != "" {
+		field("运行时长", "Uptime", cleanProxyText(pm.Etime))
+		field("CPU", "CPU", fmt.Sprintf("%.1f%%", pm.CPUPercent))
+		field("内存", "RSS", humanBytes(pm.RSSBytes))
+	} else if st != nil && st.PID > 0 {
+		field("进程指标", "Metrics", a.tr("暂无数据", "unavailable"))
 	}
 	if len(s.Ports) > 0 {
 		field("配置端口", "Cfg Ports", fmt.Sprint(s.Ports))
@@ -63,32 +76,137 @@ func (a *App) renderDetail(height int) string {
 		field("Google", "Google", a.renderProxyCheck(r.Google))
 	}
 	if s.ConfigPath != "" {
-		field("配置路径", "ConfigPath", s.ConfigPath)
+		field("配置路径", "ConfigPath", cleanProxyText(s.ConfigPath))
 	}
 	if s.StdoutLog != "" {
-		field("标准输出", "StdoutLog", s.StdoutLog)
+		field("标准输出", "StdoutLog", cleanProxyText(s.StdoutLog))
 	}
 	if s.StderrLog != "" {
-		field("错误日志", "StderrLog", s.StderrLog)
+		field("错误日志", "StderrLog", cleanProxyText(s.StderrLog))
 	}
 	if s.PlistPath != "" {
-		field("Plist", "Plist", s.PlistPath)
+		field("Plist", "Plist", cleanProxyText(s.PlistPath))
 	}
-	if pm, ok := a.metricsByKey[serviceKey(s)]; ok && pm != nil && pm.Etime != "" {
-		field("运行时长", "Uptime", pm.Etime)
-		field("CPU", "CPU", fmt.Sprintf("%.1f%%", pm.CPUPercent))
-		field("内存", "RSS", humanBytes(pm.RSSBytes))
+	if description := s.DescriptionFor(a.cfg.Language); description != "" {
+		for _, part := range wrapListHint(cleanProxyText(description), textWidth, 2) {
+			line(part)
+		}
 	}
 	if preview, ok := a.previewByKey[serviceKey(s)]; ok && len(preview) > 0 {
 		fmt.Fprintf(&b, "\n%s\n", a.tr("最近日志:", "Recent log:"))
-		for _, line := range preview {
-			fmt.Fprintf(&b, "  %s\n", truncate(line, textWidth-2))
+		for _, entry := range preview {
+			line("  " + entry)
 		}
 	}
 
+	for _, part := range wrapListHint(a.modeGuideText(), textWidth, 3) {
+		line(part)
+	}
 	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
-	lines = fitPanelLines(lines, fixedPanelContentHeight(styleDetailBox, height))
+	if limit := fixedPanelContentHeight(styleDetailBox, height); limit > 0 && len(lines) > limit {
+		lines = lines[:limit]
+		if limit > 3 {
+			lines[limit-1] = truncate(a.tr("… ? 查看完整信息", "… ? for details"), textWidth)
+		}
+	}
 	return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(strings.Join(lines, "\n"))
+}
+
+func (a *App) statusSummary(s *discover.Service) string {
+	st := a.statuses[serviceKey(s)]
+	state := launchd.StateUnknown
+	enabled := a.tr("启用状态未知", "enabled unknown")
+	if st != nil {
+		state = st.State
+		if st.EnabledKnown {
+			enabled = a.tr("已禁用", "disabled")
+			if st.Enabled {
+				enabled = a.tr("已启用", "enabled")
+			}
+		}
+	}
+	text := a.stateText(state)
+	if st != nil && st.Loaded && state == launchd.StateStopped {
+		if st.ExitKnown {
+			text = a.tr("已退出", "exited")
+		} else {
+			text = a.tr("等待触发", "waiting")
+		}
+	}
+	return text + " · " + enabled
+}
+
+func (a *App) emptyReason() string {
+	if len(a.services) == 0 {
+		return a.tr("未扫描到服务", "No services found")
+	}
+	return a.tr("当前筛选下没有服务", "No matching services")
+}
+
+func (a *App) emptyLines() []string {
+	lines := []string{a.emptyReason()}
+	if a.filter != "" {
+		lines = append(lines, a.tr("JUMP / Enter 清除筛选", "JUMP / Enter clears filter"))
+	}
+	if len(a.services) > 0 && !a.showUnregistered {
+		lines = append(lines, a.tr("NORMAL H 显示未登记服务", "NORMAL H shows unregistered"))
+	}
+	lines = append(lines, a.tr("CONTROL E 编辑配置 · ? 帮助", "CONTROL E edit config · ? help"))
+	if len(a.cfg.Warnings) > 0 {
+		lines = append(lines, cleanProxyText(a.cfg.Warnings[0]), a.tr("? End 查看扫描诊断", "? End for scan diagnostics"))
+	}
+	return lines
+}
+
+func (a *App) serviceIssues(s *discover.Service) []string {
+	var out []string
+	switch {
+	case len(s.Sources) > 1:
+		out = append(out, a.tr("来源冲突，操作已暂停 · ? End", "Source conflict · ? End"))
+		out = append(out, s.Sources...)
+	case s.LoadError != "":
+		out = append(out, a.tr("加载失败", "Load failed")+" · "+s.LoadError)
+	case s.Missing:
+		out = append(out, a.tr("缺少 plist，操作已暂停", "Missing plist. Actions blocked."))
+	}
+	if s.Ambiguous {
+		out = append(out, a.tr("跨域重名，暂缓配置覆盖", "Multiple domains. Overrides ignored."))
+	} else if s.Warning != "" {
+		out = append(out, s.Warning)
+	}
+	if st := a.statuses[serviceKey(s)]; st != nil {
+		for _, err := range []error{st.StatusErr, st.EnabledErr} {
+			if err != nil {
+				out = append(out, err.Error())
+			}
+		}
+	}
+	if a.uncertain[serviceKey(s)] {
+		out = append(out, a.tr("变更结果待核验", "Change awaiting verification"))
+	}
+	return out
+}
+
+func (a *App) recoveryLines(s *discover.Service) []string {
+	if a.summary.key != serviceKey(s) || a.summary.version != a.configVersion {
+		return nil
+	}
+	var out []string
+	if a.summary.err != nil {
+		out = append(out, a.tr("恢复点读取失败", "Restore read failed")+" · "+a.summary.err.Error())
+	}
+	for _, r := range a.summary.records {
+		state := a.tr("已停止", "stopped")
+		if r.WasRunning {
+			state = a.tr("运行中", "running")
+		}
+		enabled := a.tr("已禁用", "disabled")
+		if r.WasEnabled {
+			enabled = a.tr("已启用", "enabled")
+		}
+		out = append(out, a.tr("恢复点", "Restore")+" · "+r.SavedAt.Local().Format("2006-01-02 15:04:05"), enabled+" · "+state, r.Target.Key()+" · "+r.PlistPath)
+	}
+	return out
 }
 
 func (a *App) stateText(state launchd.State) string {

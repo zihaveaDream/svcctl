@@ -183,3 +183,34 @@ func TestWrapKeyHints_RespectsANSIAndChineseDisplayWidth(t *testing.T) {
 	assert.Contains(t, out, "代理测试")
 	assert.LessOrEqual(t, lipgloss.Width(out), 14)
 }
+
+func TestMainViewportAcrossWindowSizes(t *testing.T) {
+	specs := make([]modeService, 100)
+	for i := range specs {
+		specs[i].label = fmt.Sprintf("item%03d", i)
+	}
+	a := testModeApp(t, launchd.NewFake(), specs...)
+	a.selected = 99
+	a.current().Display = "末项服务" + strings.Repeat("中文服务", 12)
+	a.current().Description = strings.Repeat("中文说明", 30)
+	a.toast, a.toastErr = "test issue", true
+	for _, size := range [][2]int{{34, 12}, {60, 16}, {80, 24}, {120, 24}} {
+		a.width, a.height = size[0], size[1]
+		for _, lang := range []string{"zh", "en"} {
+			a.cfg.Language = lang
+			for _, mode := range []KeyMode{KeyModeNormal, KeyModeJump, KeyModeControl} {
+				a.keyMode = mode
+				view := a.View()
+				if a.compactMain() {
+					view = a.renderCompactMain()
+				}
+				require.Equal(t, a.height, lipgloss.Height(view), view)
+				require.LessOrEqual(t, lipgloss.Width(view), a.width, view)
+				require.Contains(t, view, "末项服务")
+				require.Contains(t, view, "user/item099")
+				require.Contains(t, view, "test issue")
+				require.NotContains(t, view, "item000")
+			}
+		}
+	}
+}
