@@ -50,3 +50,46 @@ func TestFake_RestoreDisabledButRunningStartsBeforeDisable(t *testing.T) {
 	assert.Equal(t, []string{"system/com.example.daemon /Library/LaunchDaemons/com.example.daemon.plist"}, f.StartLog)
 	assert.Equal(t, []string{"system/com.example.daemon"}, f.DisLog)
 }
+
+func TestFakeCopiesBothDirectionsAndSeparatesDomains(t *testing.T) {
+	f := NewFake()
+	user, system := UserTarget("demo"), SystemTarget("demo")
+	initial := &Status{State: StateRunning, PID: 42, Enabled: true}
+	f.Set("demo", initial)
+	initial.PID = 0
+	userState, err := f.Status(user)
+	require.NoError(t, err)
+	require.Equal(t, 42, userState.PID)
+	userState.PID = 33
+	userState, err = f.Status(user)
+	require.NoError(t, err)
+	require.Equal(t, 42, userState.PID)
+	systemState, err := f.Status(system)
+	require.NoError(t, err)
+	require.Zero(t, systemState.PID)
+}
+
+func TestFakeRestoreChecksPreconditionsAndFinalState(t *testing.T) {
+	f := NewFake()
+	target := UserTarget("demo")
+	r := RestoreRecord{Target: target, WasEnabled: true, WasRunning: true}
+	require.Error(t, f.Restore(r))
+	require.Empty(t, f.EnLog)
+	require.Empty(t, f.StartLog)
+	r.PlistPath = "/demo.plist"
+	require.NoError(t, f.Restore(r))
+	got, err := f.Status(target)
+	require.NoError(t, err)
+	require.Equal(t, StateRunning, got.State)
+	require.True(t, got.Loaded)
+	require.NoError(t, f.Restore(r))
+	require.Len(t, f.StartLog, 1)
+}
+
+func TestRestoreKeepsLoadedWaitingJob(t *testing.T) {
+	f := NewFake()
+	target := UserTarget("demo")
+	f.Set("demo", &Status{State: StateStopped, Enabled: true, Loaded: true})
+	require.NoError(t, f.Restore(RestoreRecord{Target: target, WasEnabled: true}))
+	require.Empty(t, f.StopLog)
+}
