@@ -27,6 +27,14 @@ const (
 )
 
 type App struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	jobs   tasks
+	refreshState
+	detailsState
+	portProbeKey string
+	uncertain    map[string]bool
+
 	confirmation      editorDoneMsg
 	cfg               *config.Config
 	cfgPath           string
@@ -93,7 +101,11 @@ type activeServiceOperation struct {
 
 func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, services []*discover.Service) *App {
 	restorePath, _ := restore.DefaultPath()
+	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
+		ctx: ctx, cancel: cancel,
+		uncertain: map[string]bool{},
+
 		cfg:              cfg,
 		cfgPath:          cfgPath,
 		controller:       controller,
@@ -108,90 +120,18 @@ func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, s
 		previewByKey:     map[string][]string{},
 		showUnregistered: cfg.ShowUnregistered,
 	}
-	if a.cfg.RefreshInterval == 0 {
+	if a.cfg.RefreshInterval <= 0 {
 		a.cfg.RefreshInterval = 2 * time.Second
 	}
+	a.initTargets()
 	a.clampSelectionToVisible()
 	return a
 }
 
 func (a *App) Init() tea.Cmd {
 	return tea.Batch(
-		tickCmd(a.cfg.RefreshInterval),
-		a.requestStatusRefresh(false),
+		a.tick(), a.requestStatusRefresh(false), a.readSummary(),
 	)
-}
-
-func tickCmd(d time.Duration) tea.Cmd {
-	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
-}
-
-func (a *App) requestStatusRefresh(force bool) tea.Cmd {
-	if a.statusRefreshing && !force {
-		return nil
-	}
-	a.statusRunID++
-	runID := a.statusRunID
-	a.statusRefreshing = true
-	return fetchStatuses(a.controller, append([]*discover.Service(nil), a.services...), runID)
-}
-
-func fetchStatuses(c launchd.Controller, svcs []*discover.Service, runID uint64) tea.Cmd {
-	return func() tea.Msg {
-		m := map[string]*launchd.Status{}
-		if snapshotter, ok := c.(launchd.Snapshotter); ok {
-			targets := make([]launchd.Target, 0, len(svcs))
-			for _, s := range svcs {
-				if !s.Missing {
-					targets = append(targets, s.Target.WithDefaultLabel(s.Label))
-				}
-			}
-			snapshot := snapshotter.Snapshot(targets)
-			for _, s := range svcs {
-				target := s.Target.WithDefaultLabel(s.Label)
-				if s.Missing {
-					m[serviceKey(s)] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
-					continue
-				}
-				status := snapshot[target.Key()]
-				if status == nil {
-					status = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateUnknown, Enabled: true}
-				}
-				m[serviceKey(s)] = status
-			}
-			return statusBatchMsg{runID: runID, statuses: m}
-		}
-		for _, s := range svcs {
-			target := s.Target.WithDefaultLabel(s.Label)
-			if s.Missing {
-				m[serviceKey(s)] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
-				continue
-			}
-			st, err := c.Status(target)
-			if err != nil {
-				m[serviceKey(s)] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateUnknown, Enabled: true}
-				continue
-			}
-			enabled, err := c.IsEnabled(target)
-			if err == nil {
-				st.Enabled = enabled
-			}
-			m[serviceKey(s)] = st
-		}
-		return statusBatchMsg{runID: runID, statuses: m}
-	}
-}
-
-func fetchServiceStatus(c launchd.Controller, label string, target launchd.Target) tea.Cmd {
-	return func() tea.Msg {
-		status, err := c.Status(target)
-		if err != nil {
-			status = &launchd.Status{Label: label, Target: target, State: launchd.StateUnknown, Enabled: true}
-		} else if enabled, enabledErr := c.IsEnabled(target); enabledErr == nil {
-			status.Enabled = enabled
-		}
-		return serviceStatusMsg{label: label, status: status}
-	}
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -201,6 +141,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if m.Type == tea.KeyCtrlC {
+			return a, tea.Quit
+		}
 		if a.mode == ModeHelp {
 			return a.handleHelpKey(m)
 		}
@@ -230,54 +173,32 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.handleKey(m)
 
 	case tickMsg:
+		if m.version != a.configVersion || m.id != a.tickID {
+			return a, nil
+		}
 		if a.mode != ModeMain && a.mode != ModeProxy {
-			return a, tickCmd(a.cfg.RefreshInterval)
+			return a, a.tick()
 		}
-		refresh := a.requestStatusRefresh(false)
-		if refresh == nil {
-			return a, tickCmd(a.cfg.RefreshInterval)
-		}
-		return a, tea.Batch(tickCmd(a.cfg.RefreshInterval), refresh)
-
+		return a, tea.Batch(a.tick(), a.requestStatusRefresh(false))
 	case statusBatchMsg:
-		if m.runID != a.statusRunID {
-			return a, nil
-		}
-		a.statusRefreshing = false
-		updatedAt := time.Now()
-		for k, v := range m.statuses {
-			a.statuses[k] = v
-			a.statusUpdatedAt[k] = updatedAt
-		}
-		if a.filter != "" {
-			a.clampSelectionToVisible()
-		}
-		if a.sortField == SortPID {
-			a.sortServices()
-		}
-		if a.mode == ModeProxy {
-			return a, nil
-		}
-		return a, a.fetchMetricsAndPreview()
-
+		return a, a.acceptBatch(m)
 	case serviceStatusMsg:
-		if m.status != nil {
-			a.statuses[m.status.Target.Key()] = m.status
-			a.statusUpdatedAt[m.status.Target.Key()] = time.Now()
+		if a.applyStatus(m.key, m.sample, m.status) {
+			return a, a.afterStatus()
 		}
-		if a.filter != "" {
-			a.clampSelectionToVisible()
-		}
-		if a.sortField == SortPID {
-			a.sortServices()
-		}
-		if current := a.current(); current != nil && m.status != nil && serviceKey(current) == m.status.Target.Key() && a.mode == ModeMain {
+		return a, nil
+	case detailDue:
+		if m.id == a.detailID && m.version == a.configVersion && m.key == serviceKey(a.current()) {
 			return a, a.fetchMetricsAndPreview()
 		}
 		return a, nil
-
+	case summaryMsg:
+		if m.id == a.summaryID && m.key == serviceKey(a.current()) && m.version == a.configVersion {
+			a.summary = m
+		}
+		return a, nil
 	case portsMsg:
-		if m.runID != a.portProbeRunID {
+		if m.runID != a.portProbeRunID || m.version != a.configVersion || m.pid != a.pidFor(m.key) || m.key != a.portProbeKey {
 			return a, nil
 		}
 		if a.portProbeCancel != nil {
@@ -316,37 +237,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.serviceOperation = nil
-		toastCmd := a.setToast(m.result.text, m.result.err)
-		return a, tea.Batch(toastCmd, fetchServiceStatus(a.controller, m.label, m.target))
+		return a, tea.Batch(a.setToast(m.result.text, m.result.err), a.requestStatusRefresh(true))
 
 	case metricsAndPreviewMsg:
-		if m.metrics != nil {
-			a.metricsByKey[m.key] = m.metrics
-		}
-		a.previewByKey[m.key] = m.preview
+		a.acceptDetails(m)
 		return a, nil
-
 	case configReloadedMsg:
-		if m.err != nil {
-			return a, func() tea.Msg { return toastMsg{text: "reload config: " + m.err.Error(), err: true} }
-		}
-		selectedKey := serviceKey(a.current())
-		a.cfg, a.services = m.cfg, m.services
-		a.showUnregistered = m.cfg.ShowUnregistered
-		a.selected = 0
-		for i, s := range a.services {
-			if serviceKey(s) == selectedKey {
-				a.selected = i
-				break
-			}
-		}
-		a.sortServices()
-		a.clampSelectionToVisible()
-		a.helpOffset, a.lastJumpInitial = 0, 0
-		return a, tea.Batch(a.requestStatusRefresh(true), func() tea.Msg {
-			return toastMsg{text: "config reloaded"}
-		})
-
+		return a, a.acceptConfig(m)
 	case powerSnapshotMsg:
 		return a, a.acceptPower(m)
 	case toastMsg:
@@ -374,7 +271,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, func() tea.Msg { return toastMsg{text: "no changes"} }
 		}
 		if m.target == targetSvcctlConfig {
-			return a, reloadConfigCmd(a.cfgPath)
+			return a, a.reloadConfig()
 		}
 		if !a.editMatches(m) {
 			return a, a.staleEdit()
@@ -599,15 +496,16 @@ func (a *App) cmdProbePorts() tea.Cmd {
 	if st == nil || st.PID == 0 {
 		return func() tea.Msg { return toastMsg{text: "no PID", err: true} }
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(a.ctx, 4*time.Second)
 	a.portProbeCancel = cancel
 	pid, label, display := st.PID, s.Label, s.Display
-	runID := a.portProbeRunID
+	runID, key, version := a.portProbeRunID, serviceKey(s), a.configVersion
+	a.portProbeKey = key
 	a.setPendingToast(fmt.Sprintf(a.tr("正在探测 %s 的监听端口…", "Discovering listening ports for %s…"), display))
 	return func() tea.Msg {
 		defer cancel()
 		ports, err := probe.PortsContext(ctx, pid)
-		return portsMsg{key: serviceKey(s), runID: runID, label: label, display: display, pid: pid, ports: ports, err: err}
+		return portsMsg{key: key, version: version, runID: runID, label: label, display: display, pid: pid, ports: ports, err: err}
 	}
 }
 
@@ -616,6 +514,7 @@ func (a *App) cancelPortProbe() {
 		a.portProbeCancel()
 		a.portProbeCancel = nil
 	}
+	a.portProbeKey = ""
 	a.portProbeRunID++
 }
 
@@ -634,50 +533,6 @@ func (a *App) setToast(text string, isError bool) tea.Cmd {
 	return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return clearToastMsg{} })
 }
 
-func (a *App) fetchMetricsAndPreview() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	st := a.statuses[serviceKey(s)]
-	label := s.Label
-	stderrLog := s.StderrLog
-	stdoutLog := s.StdoutLog
-	previewLines := a.cfg.LogPreviewLines
-	if previewLines <= 0 {
-		previewLines = 5
-	}
-	pid := 0
-	if st != nil {
-		pid = st.PID
-	}
-	return func() tea.Msg {
-		var m *probe.ProcMetrics
-		if pid > 0 {
-			m, _ = probe.Metrics(pid)
-		}
-		preview := tailLines(stderrLog, previewLines)
-		if len(preview) == 0 {
-			preview = tailLines(stdoutLog, previewLines)
-		}
-		return metricsAndPreviewMsg{key: serviceKey(s), label: label, metrics: m, preview: preview}
-	}
-}
-
-func reloadConfigCmd(path string) tea.Cmd {
-	return func() tea.Msg {
-		cfg, err := config.Read(path)
-		if err != nil {
-			return configReloadedMsg{err: err}
-		}
-		plists, err := discover.ScanAll(cfg.ScanDirs)
-		if err != nil {
-			return configReloadedMsg{err: fmt.Errorf("scan: %w", err)}
-		}
-		return configReloadedMsg{cfg: cfg, services: discover.Merge(plists, cfg)}
-	}
-}
-
 func (a *App) View() string {
 	if a.mode == ModeHelp {
 		return a.renderHelp()
@@ -694,10 +549,6 @@ func (a *App) View() string {
 	if a.mode == ModeConfirm {
 		return a.renderConfirmation()
 	}
-	if len(a.services) == 0 {
-		return a.renderFrame(a.tr("未找到服务。请将 *.plist 放入 ~/Library/LaunchAgents，或检查 svcctl 配置的 exclude_prefixes。", "No services found. Drop a *.plist into ~/Library/LaunchAgents, or check exclude_prefixes in svcctl config."))
-	}
-
 	footerHeight := a.mainFooterHeight()
 	bodyHeight := a.mainBodyHeight(footerHeight)
 	left := a.renderList(bodyHeight)

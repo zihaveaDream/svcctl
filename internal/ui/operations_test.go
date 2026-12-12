@@ -52,7 +52,9 @@ func TestStatusRefreshCoalescesSlowPollsAndIgnoresStaleResults(t *testing.T) {
 	assert.Nil(t, app.requestStatusRefresh(false), "timer ticks must not pile up status polls")
 	firstMessage := first().(statusBatchMsg)
 
-	second := app.requestStatusRefresh(true)
+	require.Nil(t, app.requestStatusRefresh(true))
+	require.Nil(t, app.requestStatusRefresh(true))
+	_, second := app.Update(firstMessage)
 	require.NotNil(t, second)
 	_, _ = app.Update(firstMessage)
 	assert.True(t, app.statusRefreshing, "a stale poll must not clear the active refresh flag")
@@ -82,6 +84,7 @@ func TestPortProbeFeedbackCoversPendingEmptyAndSuccess(t *testing.T) {
 	assert.Empty(t, ports)
 
 	app.portProbeRunID++
+	app.portProbeKey = "user/Hysteria"
 	_, _ = app.Update(portsMsg{
 		runID: app.portProbeRunID, key: "user/Hysteria", label: "Hysteria", display: "Hysteria", pid: 123, ports: []int{11802},
 	})

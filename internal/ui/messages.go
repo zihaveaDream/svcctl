@@ -9,25 +9,29 @@ import (
 
 // Tea messages dispatched by Update.
 
-type tickMsg struct{}
+type tickMsg struct{ id, version uint64 }
 
 type statusBatchMsg struct {
+	sample
 	runID    uint64
 	statuses map[string]*launchd.Status
 }
 
 type serviceStatusMsg struct {
-	label  string
+	sample
+	key    string
 	status *launchd.Status
 }
 
 type configReloadedMsg struct {
+	runID    uint64
 	cfg      *config.Config
 	services []*discover.Service
 	err      error
 }
 
 type portsMsg struct {
+	version uint64
 	key     string
 	runID   uint64
 	label   string
@@ -35,11 +39,6 @@ type portsMsg struct {
 	pid     int
 	ports   []int
 	err     error
-}
-
-type metricsMsg struct {
-	label   string
-	metrics *probe.ProcMetrics
 }
 
 type proxyTestMsg struct {
@@ -68,10 +67,3 @@ type toastMsg struct {
 }
 
 type clearToastMsg struct{}
-
-type metricsAndPreviewMsg struct {
-	key     string
-	label   string
-	metrics *probe.ProcMetrics
-	preview []string
-}
