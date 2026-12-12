@@ -5,7 +5,77 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"svcctl/internal/buildinfo"
 )
+
+func (a *App) compactMain() bool {
+	return a.width > 0 && a.width < 54 || a.height > 0 && a.height < 16
+}
+
+// One service and its complete target have priority when a second column
+// would leave too little room to identify the selected job.
+func (a *App) renderCompactMain() string {
+	width := max(1, a.width-styleApp.GetHorizontalFrameSize())
+	height := max(1, a.height-styleApp.GetVerticalFrameSize())
+	heading := buildinfo.String() + " · " + a.keyModeLabel()
+	if len(a.cfg.Warnings) > 0 {
+		heading += " · ! ?"
+	}
+	lines := []string{heading}
+	if s := a.current(); s != nil {
+		lines = append(lines, s.Display)
+		lines = append(lines, wrapListHint(cleanProxyText(serviceKey(s)), width, 2)...)
+		lines = append(lines, a.statusSummary(s))
+		if op := a.serviceOperation; op != nil && op.key == serviceKey(s) {
+			lines = append(lines, op.status)
+		}
+		lines = append(lines, a.serviceIssues(s)...)
+		lines = append(lines, a.recoveryLines(s)...)
+		if text := s.DescriptionFor(a.cfg.Language); text != "" {
+			lines = append(lines, text)
+		}
+	} else {
+		lines = append(lines, a.emptyLines()...)
+	}
+	var footer []string
+	if a.toast != "" {
+		footer = append(footer, a.localizeToast(a.toast))
+	}
+	if hint := a.filterHint(); hint != "" {
+		footer = append(footer, hint)
+	}
+	footer = append(footer, a.compactKeys())
+	count := max(0, height-len(footer))
+	if len(lines) > count {
+		lines = lines[:count]
+		if count > 4 {
+			lines[count-1] = a.tr("… ? End 查看详情", "… ? End for details")
+		}
+	}
+	for len(lines) < count {
+		lines = append(lines, "")
+	}
+	lines = append(lines, footer...)
+	for i, text := range lines {
+		lines[i] = truncate(cleanProxyText(text), width)
+	}
+	return a.renderFrame(strings.Join(lines[:height], "\n"))
+}
+
+func (a *App) compactKeys() string {
+	if a.searching {
+		return a.tr("Enter 应用 · Esc 取消", "Enter apply · Esc cancel")
+	}
+	switch a.keyMode {
+	case KeyModeControl:
+		return a.tr("R 恢复 E 配置 H 筛选 ? 帮助 Esc", "R restore E edit H hide ? Esc")
+	case KeyModeJump:
+		return a.tr("/ 筛选 n/p 排序 Enter 控制 ?", "/ filter n/p sort Enter ctrl ?")
+	default:
+		return a.tr("f 跳转 c 控制 H 筛选 ? 帮助 q", "f jump c ctrl H hide ? help q")
+	}
+}
 
 func (a *App) panelWidths() (int, int) {
 	if a.width <= 0 {
@@ -69,6 +139,9 @@ func (a *App) footerWidth(width int) int {
 // renderStatusBarContent wraps complete hints so later commands remain discoverable.
 func (a *App) renderStatusBarContent(width int) string {
 	width = a.footerWidth(width)
+	if a.height > 0 && a.height < 20 {
+		return styleStatusBar.Render(truncate(a.keyModeLabel()+" · "+a.compactKeys(), max(1, width-styleStatusBar.GetHorizontalFrameSize())))
+	}
 	contentWidth := 0
 	if width > 0 {
 		contentWidth = max(1, width-styleStatusBar.GetHorizontalFrameSize())

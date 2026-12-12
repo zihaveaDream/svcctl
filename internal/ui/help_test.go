@@ -91,3 +91,16 @@ func TestHelp_QuitAndReturnKeepMainKeyMode(t *testing.T) {
 	assert.Equal(t, ModeMain, app.mode)
 	assert.Equal(t, KeyModeControl, app.keyMode)
 }
+
+func TestHelpSearchLogAndPowerNavigation(t *testing.T) {
+	app := testModeApp(t, launchd.NewFake())
+	for _, lang := range []string{"en", "zh"} {
+		app.cfg.Language = lang
+		text := strings.Join(app.helpLines(), "\n")
+		for _, token := range []string{"state:running", "state:error", "state:disabled", "domain:user", "domain:system", "stdout", "stderr", "4 MiB"} {
+			require.Contains(t, text, token)
+		}
+		require.GreaterOrEqual(t, strings.Count(text, "pgup / pgdown"), 4)
+		require.GreaterOrEqual(t, strings.Count(text, "home / end"), 4)
+	}
+}

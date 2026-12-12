@@ -29,14 +29,24 @@ JUMP mode:
   n                 sort by service name; press again to reverse
   p                 sort by PID; press again to reverse
   enter             switch to CONTROL mode
+  /                 filter by display name or label substring
+  state:running     running services
+  state:error       failures or missing services
+  state:disabled    disabled services
+  domain:user       user agents
+  domain:system     system daemons
+  Separate terms with spaces. Enter applies, Esc cancels.
+  Type / then Enter without a query to clear the filter.
 
 CONTROL mode:
-  S                 start
+  S                 enable and start
   s                 stop / close running process
   a                 enable launchd item
   d                 disable launchd item
   D                 disable and stop
   R                 restore the service's last saved state
+  Restore points are kept until the result is verified.
+  ? then End        read source paths, warnings and restore details
   r                 restart
   p                 refresh this service's listening ports (lsof)
   t                 test this service's live proxy ports: exit IP + Google
@@ -56,14 +66,23 @@ Proxy test screen:
   ctrl+c            quit
   Exit IP: https://api.ip.sb/ip
   Google HTTP: https://www.google.com
-  No svcctl proxy configuration is required.
+  Tries live local listeners, configured ports, then proxy URL.
 
 Logs screen:
   f                 switch stdout / stderr
+  j/k, up/down      scroll, pause following and count new lines
+  pgup / pgdown     previous / next page
+  home / end        beginning / resume following at the end
+  Opens stderr first, then stdout if no stderr path exists.
+  Retains up to 1,000 lines and 4 MiB of text.
   q / esc           back
 
 Power screen:
   r                 refresh power / sleep assertion snapshot
+  j/k, up/down      move through findings and raw text
+  pgup / pgdown     previous / next page
+  home / end        beginning / end
+  enter             jump between a finding and its raw line
   q / esc           back
 
 After editing service config:
@@ -102,14 +121,24 @@ JUMP 跳转模式：
   n                 按服务名称排序；再次按下反转顺序
   p                 按 PID 排序；再次按下反转顺序
   enter             进入 CONTROL 控制模式
+  /                 按显示名或标签子串筛选
+  state:running     运行中
+  state:error       异常或缺失
+  state:disabled    已禁用
+  domain:user       用户代理
+  domain:system     系统 daemon
+  多个条件用空格分隔。Enter 应用，Esc 取消。
+  按 / 后直接按 Enter 清除筛选。
 
 CONTROL 控制模式：
-  S                 启动
+  S                 启用并启动
   s                 停止 / 关闭运行进程
   a                 启用 launchd 项目
   d                 禁用 launchd 项目
   D                 禁用并停止
   R                 恢复此服务最近一次保存的状态
+  恢复状态核验成功后，才移除对应的恢复点。
+  ? 后按 End        查看来源路径、警告和恢复点信息
   r                 重启
   p                 刷新此服务的监听端口（lsof）
   t                 测试此服务实际代理端口：出口 IP + Google
@@ -129,14 +158,23 @@ CONTROL 控制模式：
   ctrl+c            退出
   出口 IP：https://api.ip.sb/ip
   Google HTTP：https://www.google.com
-  无需在 svcctl 中配置 proxy。
+  依次使用本机监听、登记端口、代理 URL。
 
 日志屏：
   f                 切换 stdout / stderr
+  j/k, up/down      向上回看时暂停跟随并统计新增行
+  pgup / pgdown     上一页 / 下一页
+  home / end        开头 / 回到末尾继续跟随
+  优先打开 stderr，缺少路径时使用 stdout。
+  最多保留 1,000 行和 4 MiB 文本。
   q / esc           返回
 
 耗电诊断屏：
   r                 刷新耗电 / 睡眠断言快照
+  j/k, up/down      逐行浏览结论与原文
+  pgup / pgdown     上一页 / 下一页
+  home / end        开头 / 末尾
+  enter             在结论和对应原文之间定位
   q / esc           返回
 
 编辑服务配置后：
@@ -155,8 +193,42 @@ CONTROL 控制模式：
   q / esc / ?       返回（其他非滚动键也可返回）
   ctrl+c            退出`
 
+// Diagnostics remain readable even when the main view can only fit a summary.
+func (a *App) helpDiagnostics() []string {
+	var lines []string
+	if a.toastErr && a.toast != "" {
+		lines = append(lines, a.localizeToast(a.toast))
+	}
+	if s := a.current(); s != nil {
+		lines = append(lines, serviceKey(s)+" · "+a.statusSummary(s))
+		lines = append(lines, a.serviceIssues(s)...)
+		lines = append(lines, a.recoveryLines(s)...)
+		if text := s.DescriptionFor(a.cfg.Language); text != "" {
+			lines = append(lines, text)
+		}
+		for _, field := range []struct{ name, value string }{
+			{"plist", s.PlistPath}, {"config_path", s.ConfigPath}, {"stdout", s.StdoutLog}, {"stderr", s.StderrLog},
+		} {
+			if field.value != "" {
+				lines = append(lines, field.name+" · "+field.value)
+			}
+		}
+	}
+	if a.cfg != nil && len(a.cfg.Warnings) > 0 {
+		lines = append(lines, a.tr("配置与扫描诊断", "Configuration and scan diagnostics"))
+		lines = append(lines, a.cfg.Warnings...)
+	}
+	for i, text := range lines {
+		lines[i] = cleanProxyText(text)
+	}
+	return lines
+}
+
 func (a *App) helpLines() []string {
 	helpText := a.tr(helpTextZH, helpTextEN)
+	if diagnostics := a.helpDiagnostics(); len(diagnostics) > 0 {
+		helpText += "\n\n" + a.tr("当前服务与诊断", "Service details and diagnostics") + "\n" + strings.Join(diagnostics, "\n")
+	}
 	width := a.width - styleApp.GetHorizontalFrameSize()
 	if width <= 0 {
 		return strings.Split(helpText, "\n")
