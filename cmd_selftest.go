@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
+	"io"
+	"strings"
 	"time"
 
 	"svcctl/internal/config"
@@ -12,65 +13,112 @@ import (
 	"svcctl/internal/probe"
 )
 
-func runSelftest() error {
-	cfgPath, _ := config.DefaultPath()
-	cfg, err := config.Read(cfgPath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read config: %w", err)
-	}
-	if cfg == nil {
-		cfg = config.Defaults()
-	}
-
-	plists, err := discover.ScanAll(cfg.ScanDirs)
+func runSelftest(out io.Writer, offline bool) error {
+	path, err := config.DefaultPath()
 	if err != nil {
 		return err
 	}
-	svcs := discover.Merge(plists, cfg)
-	c := launchd.New()
-
-	fmt.Printf("config:  %s\n", cfgPath)
-	fmt.Printf("scanned: %d plist(s); merged: %d service(s)\n\n", len(plists), len(svcs))
-
-	for _, s := range svcs {
-		fmt.Printf("== %s (%s) ==\n", s.Display, s.Label)
-		fmt.Printf("  desc:   %s\n", s.Description)
-		fmt.Printf("  domain: %s\n", s.Target.WithDefaultLabel(s.Label).Domain)
-		fmt.Printf("  plist:  %s\n", s.PlistPath)
-		fmt.Printf("  config: %s\n", s.ConfigPath)
-		target := s.Target.WithDefaultLabel(s.Label)
-		st, err := c.Status(target)
-		if err != nil {
-			fmt.Printf("  status: ERR %v\n", err)
-		} else {
-			enabled, _ := c.IsEnabled(target)
-			fmt.Printf("  status: %s enabled=%t pid=%d exit=%d\n", st.State, enabled, st.PID, st.LastExitCode)
-			if st.PID > 0 {
-				ports, err := probe.Ports(st.PID)
-				if err != nil {
-					fmt.Printf("  ports:  ERR %v\n", err)
-				} else {
-					fmt.Printf("  ports:  %v\n", ports)
-				}
-				m, err := probe.Metrics(st.PID)
-				if err != nil {
-					fmt.Printf("  proc:   ERR %v\n", err)
-				} else {
-					fmt.Printf("  proc:   cpu=%.1f%% rss=%d etime=%s\n", m.CPUPercent, m.RSSBytes, m.Etime)
-				}
-			}
-		}
-		if s.Proxy != "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			r := probe.Curl(ctx, s.Proxy, probe.DefaultCurlURL, 5*time.Second)
-			cancel()
-			if r.Err != "" {
-				fmt.Printf("  curl:   ERR %s\n", r.Err)
-			} else {
-				fmt.Printf("  curl:   HTTP %d (%s)\n", r.HTTPCode, r.Duration.Round(time.Millisecond))
-			}
-		}
-		fmt.Println()
+	cfg, services, err := loadServices(path)
+	if err != nil {
+		return err
 	}
+	fmt.Fprintf(out, "config:  %s\n", path)
+	fmt.Fprintf(out, "scanned: %d plist(s); merged: %d service(s)\n", cfg.ScannedPlists, len(services))
+	for _, warning := range cfg.Warnings {
+		fmt.Fprintln(out, "warning:", warning)
+	}
+	if offline {
+		fmt.Fprintln(out, "offline: skipping all proxy requests")
+	}
+	fmt.Fprintln(out)
+	reportServices(context.Background(), out, launchd.New(), services, cfg.Language, offline)
 	return nil
+}
+
+// Resolve launchd state once per batch. Bounded workers collect process and
+// proxy diagnostics; one ordered writer keeps each service's errors together.
+func reportServices(ctx context.Context, out io.Writer, controller launchd.Controller, services []*discover.Service, language string, offline bool) {
+	targets := make([]launchd.Target, 0, len(services))
+	for _, s := range services {
+		if s.Operable() {
+			targets = append(targets, s.Target.WithDefaultLabel(s.Label))
+		}
+	}
+	states := launchd.Snapshot(launchd.WithContext(ctx, controller), targets)
+	jobs := make(chan int, len(services))
+	reports := make([]chan string, len(services))
+	for i := range services {
+		reports[i] = make(chan string, 1)
+		jobs <- i
+	}
+	close(jobs)
+	for range min(4, len(services)) {
+		go func() {
+			for i := range jobs {
+				s := services[i]
+				st := states[s.Target.WithDefaultLabel(s.Label).Key()]
+				reports[i] <- describeService(ctx, s, st, language, offline)
+			}
+		}()
+	}
+	for _, report := range reports {
+		fmt.Fprintln(out, <-report)
+	}
+}
+
+func describeService(ctx context.Context, s *discover.Service, st *launchd.Status, language string, offline bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "== %s (%s) ==\n", s.Display, s.Label)
+	fmt.Fprintf(&b, "  desc:   %s\n", s.DescriptionFor(language))
+	fmt.Fprintf(&b, "  domain: %s\n", s.Target.Domain)
+	fmt.Fprintf(&b, "  plist:  %s\n", s.PlistPath)
+	fmt.Fprintf(&b, "  config: %s\n", s.ConfigPath)
+	if !s.Operable() {
+		reason := s.LoadError
+		if reason == "" {
+			reason = "missing plist"
+		}
+		fmt.Fprintln(&b, "  status: skipped:", reason)
+		return b.String()
+	}
+	enabled := "unknown"
+	if st.EnabledKnown && st.EnabledErr == nil {
+		enabled = fmt.Sprint(st.Enabled)
+	}
+	fmt.Fprintf(&b, "  status: %s enabled=%s pid=%d exit=%d\n", st.State, enabled, st.PID, st.LastExitCode)
+	if st.StatusErr != nil {
+		fmt.Fprintln(&b, "  status: ERR", st.StatusErr)
+	}
+	if st.EnabledErr != nil {
+		fmt.Fprintln(&b, "  enabled: ERR", st.EnabledErr)
+	}
+	if st.PID > 0 {
+		portsCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		ports, err := probe.PortsContext(portsCtx, st.PID)
+		cancel()
+		if err != nil {
+			fmt.Fprintln(&b, "  ports:  ERR", err)
+		} else {
+			fmt.Fprintln(&b, "  ports: ", ports)
+		}
+		m, err := probe.Metrics(st.PID)
+		if err != nil {
+			fmt.Fprintln(&b, "  proc:   ERR", err)
+		} else {
+			fmt.Fprintf(&b, "  proc:   cpu=%.1f%% rss=%d etime=%s\n", m.CPUPercent, m.RSSBytes, m.Etime)
+		}
+	}
+	if s.Registered && s.Proxy != "" {
+		if offline {
+			fmt.Fprintln(&b, "  curl:   skipped (--offline)")
+		} else {
+			r := probe.Curl(ctx, s.Proxy, probe.DefaultCurlURL, 5*time.Second)
+			if r.Err != "" {
+				fmt.Fprintln(&b, "  curl:   ERR", r.Err)
+			} else {
+				fmt.Fprintf(&b, "  curl:   HTTP %d (%s)\n", r.HTTPCode, r.Duration.Round(time.Millisecond))
+			}
+		}
+	}
+	return b.String()
 }
