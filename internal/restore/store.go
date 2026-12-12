@@ -1,13 +1,13 @@
 package restore
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -49,10 +49,15 @@ func New(path string) *Store {
 }
 
 func (s *Store) Put(record Record) error {
+	return s.PutContext(context.Background(), record)
+}
+
+// PutContext abandons a pending save if canceled before the atomic replacement.
+func (s *Store) PutContext(ctx context.Context, record Record) error {
 	if err := validateTarget(record.Target); err != nil {
 		return err
 	}
-	_, err := s.update(func(records map[string]Record) bool {
+	_, err := s.update(ctx, func(records map[string]Record) bool {
 		key := record.Target.Key()
 		record.SavedAt = time.Now().UTC()
 		// A second save of identical state still needs its own identity.
@@ -82,7 +87,7 @@ func (s *Store) Delete(target launchd.Target) error {
 	if err := validateTarget(target); err != nil {
 		return err
 	}
-	_, err := s.update(func(records map[string]Record) bool {
+	_, err := s.update(context.Background(), func(records map[string]Record) bool {
 		_, exists := records[target.Key()]
 		delete(records, target.Key())
 		return exists
@@ -93,10 +98,15 @@ func (s *Store) Delete(target launchd.Target) error {
 // DeleteIfUnchanged only removes the exact record read before a restore.
 // A missing or replaced record returns false without rewriting the file.
 func (s *Store) DeleteIfUnchanged(expected Record) (bool, error) {
+	return s.DeleteIfUnchangedContext(context.Background(), expected)
+}
+
+// DeleteIfUnchangedContext keeps the restore point if cleanup is canceled.
+func (s *Store) DeleteIfUnchangedContext(ctx context.Context, expected Record) (bool, error) {
 	if err := validateTarget(expected.Target); err != nil {
 		return false, err
 	}
-	return s.update(func(records map[string]Record) bool {
+	return s.update(ctx, func(records map[string]Record) bool {
 		key := expected.Target.Key()
 		current, ok := records[key]
 		if !ok || current.LaunchdRecord() != expected.LaunchdRecord() || !current.SavedAt.Equal(expected.SavedAt) {
@@ -108,15 +118,18 @@ func (s *Store) DeleteIfUnchanged(expected Record) (bool, error) {
 }
 
 // Never hold this lock while running launchctl or waiting for authorization.
-func (s *Store) update(change func(map[string]Record) bool) (bool, error) {
+func (s *Store) update(ctx context.Context, change func(map[string]Record) bool) (bool, error) {
 	if s.Path == "" {
 		return false, errors.New("missing restore path")
 	}
-	unlock, err := lockFile(s.Path+".lock", syscall.LOCK_EX)
+	unlock, err := lockFile(ctx, s.Path+".lock", true)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	records, err := s.load()
 	if err != nil {
 		return false, err
@@ -126,7 +139,7 @@ func (s *Store) update(change func(map[string]Record) bool) (bool, error) {
 	}
 	data, err := json.MarshalIndent(records, "", "  ")
 	if err == nil {
-		err = s.replace(append(data, '\n'))
+		err = s.replace(ctx, append(data, '\n'))
 	}
 	if err != nil {
 		return false, fmt.Errorf("save %s: %w", s.Path, err)

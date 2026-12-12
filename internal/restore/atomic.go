@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ func defaultFileOps() fileOps {
 	return fileOps{write: (*os.File).Write, sync: (*os.File).Sync, close: (*os.File).Close, rename: os.Rename}
 }
 
-func (s *Store) replace(data []byte) error {
+func (s *Store) replace(ctx context.Context, data []byte) error {
 	ops := defaultFileOps()
 	if s.ops != nil {
 		ops = *s.ops
@@ -57,6 +58,10 @@ func (s *Store) replace(data []byte) error {
 	}
 	if err := ops.close(temp); err != nil {
 		return fmt.Errorf("close: %w", err)
+	}
+	// After rename the new state is visible, so always finish syncing it.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := ops.rename(temp.Name(), s.Path); err != nil {
 		return fmt.Errorf("rename: %w", err)
