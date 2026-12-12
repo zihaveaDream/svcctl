@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"svcctl/internal/power"
@@ -9,38 +11,47 @@ import (
 
 func runPower() error {
 	snapshot, err := power.Capture()
-	if err != nil {
-		return err
+	if snapshot != nil {
+		printPower(os.Stdout, snapshot)
 	}
+	return err
+}
 
-	fmt.Println("人类可读结论")
-	for _, item := range snapshot.Items {
-		fmt.Printf("[%s] %s\n", item.Severity, item.Title)
-		if item.Human != "" {
-			fmt.Printf("  %s\n", item.Human)
+func printPower(w io.Writer, snapshot *power.Snapshot) {
+	if len(snapshot.Items) > 0 {
+		fmt.Fprintln(w, "人类可读结论")
+		for _, item := range snapshot.Items {
+			fmt.Fprintf(w, "[%s] %s\n", item.Severity, item.Title)
+			if item.Human != "" {
+				fmt.Fprintf(w, "  %s\n", item.Human)
+			}
+			if item.Raw != "" {
+				fmt.Fprintf(w, "  原文: %s\n", item.Raw)
+			}
 		}
-		if item.Raw != "" {
-			fmt.Printf("  原文: %s\n", item.Raw)
-		}
+
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "原始输出: pmset -g assertions")
+		fmt.Fprint(w, strings.TrimRight(snapshot.RawAssertions, "\n"))
+		fmt.Fprintln(w)
 	}
-
-	fmt.Println()
-	fmt.Println("原始输出: pmset -g assertions")
-	fmt.Print(strings.TrimRight(snapshot.RawAssertions, "\n"))
-	fmt.Println()
-
+	if snapshot.ScheduleErr != nil {
+		fmt.Fprintln(w, snapshot.ScheduleErr)
+	}
 	if strings.TrimSpace(snapshot.RawSchedule) != "" {
-		fmt.Println()
-		fmt.Println("原始输出: pmset -g sched")
-		fmt.Print(strings.TrimRight(snapshot.RawSchedule, "\n"))
-		fmt.Println()
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "原始输出: pmset -g sched")
+		fmt.Fprint(w, strings.TrimRight(snapshot.RawSchedule, "\n"))
+		fmt.Fprintln(w)
 	}
 
-	if strings.TrimSpace(snapshot.RawSettings) != "" {
-		fmt.Println()
-		fmt.Println("原始输出: pmset -g custom")
-		fmt.Print(strings.TrimRight(snapshot.RawSettings, "\n"))
-		fmt.Println()
+	if snapshot.SettingsErr != nil {
+		fmt.Fprintln(w, snapshot.SettingsErr)
 	}
-	return nil
+	if strings.TrimSpace(snapshot.RawSettings) != "" {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "原始输出: pmset -g custom")
+		fmt.Fprint(w, strings.TrimRight(snapshot.RawSettings, "\n"))
+		fmt.Fprintln(w)
+	}
 }
