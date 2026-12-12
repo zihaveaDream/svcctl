@@ -107,7 +107,7 @@ func (a *App) handleJumpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (a *App) handleControlKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if strings.Contains("SsadDRreptl", msg.String()) && len(msg.String()) == 1 {
-		if s := a.current(); s == nil || s.Missing || s.LoadError != "" || s.PlistPath == "" {
+		if s := a.current(); !s.Operable() {
 			return a, func() tea.Msg { return toastMsg{text: "no service selected", err: true} }
 		}
 	}
@@ -160,14 +160,14 @@ func (a *App) moveSelection(delta int) tea.Cmd {
 	if a.selected == old {
 		return nil
 	}
-	return a.fetchMetricsAndPreview()
+	return a.selectionChanged()
 }
 
 func (a *App) toggleUnregistered() tea.Cmd {
 	a.showUnregistered = !a.showUnregistered
 	a.clampSelectionToVisible()
 	a.lastJumpInitial = 0
-	return a.fetchMetricsAndPreview()
+	return a.selectionChanged()
 }
 
 func (a *App) jumpToInitial(initial rune) tea.Cmd {
@@ -186,7 +186,7 @@ func (a *App) jumpToInitial(initial rune) tea.Cmd {
 		if serviceInitial(a.services[idx]) == initial {
 			a.selected = idx
 			a.lastJumpInitial = initial
-			return a.fetchMetricsAndPreview()
+			return a.selectionChanged()
 		}
 	}
 	message := fmt.Sprintf(a.tr("没有以 %s 开头的服务", "no service starts with %s"), strings.ToUpper(string(initial)))
@@ -204,7 +204,7 @@ func (a *App) applySort(field SortField) tea.Cmd {
 	}
 	a.sortServices()
 	a.lastJumpInitial = 0
-	return a.fetchMetricsAndPreview()
+	return a.selectionChanged()
 }
 
 func (a *App) sortServices() {

@@ -37,7 +37,7 @@ func TestConfigReload_ChangesLanguageOnUpdateAndPreservesSelection(t *testing.T)
 
 	cfg.Language = "en"
 	require.NoError(t, config.Write(path, cfg))
-	_, _ = app.Update(reloadConfigCmd(path)())
+	_, _ = app.Update(app.reloadConfig()())
 	assert.Equal(t, "en", app.cfg.Language)
 	assert.Equal(t, "Hysteria", app.current().Label)
 	assert.Contains(t, app.renderFooter(120), "ports")
@@ -48,7 +48,8 @@ func TestConfigReload_InvalidLanguageKeepsCurrentConfig(t *testing.T) {
 	oldConfig := app.cfg
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("language = \"fr\"\n"), 0o600))
-	_, cmd := app.Update(reloadConfigCmd(path)())
+	app.cfgPath = path
+	_, cmd := app.Update(app.reloadConfig()())
 	require.NotNil(t, cmd)
 	assert.True(t, cmd().(toastMsg).err)
 	assert.Same(t, oldConfig, app.cfg)

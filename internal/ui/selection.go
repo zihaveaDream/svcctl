@@ -104,7 +104,7 @@ func (a *App) searchKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	a.selectKey(a.previousSelection)
-	return a.fetchMetricsAndPreview()
+	return a.selectionChanged()
 }
 
 func (a *App) filterHint() string {
