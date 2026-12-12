@@ -1,11 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -59,7 +61,8 @@ type rawConfig struct {
 
 func Read(path string) (*Config, error) {
 	var raw rawConfig
-	if _, err := toml.DecodeFile(path, &raw); err != nil {
+	meta, err := toml.DecodeFile(path, &raw)
+	if err != nil {
 		return nil, err
 	}
 
@@ -76,12 +79,25 @@ func Read(path string) (*Config, error) {
 		return nil, err
 	}
 
+	// Older writers encoded an omitted refresh_interval as an empty string.
 	if raw.RefreshInterval != "" {
 		d, err := time.ParseDuration(raw.RefreshInterval)
 		if err != nil {
 			return nil, fmt.Errorf("refresh_interval: %w", err)
 		}
+		if d <= 0 {
+			return nil, fmt.Errorf("refresh_interval: expected positive duration, got %q", raw.RefreshInterval)
+		}
+		if d < time.Second {
+			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("refresh_interval=%s: polling more than once per second may increase CPU use", d))
+		}
 		cfg.RefreshInterval = d
+	}
+	if err := validateServices(cfg.Services); err != nil {
+		return nil, err
+	}
+	for _, key := range meta.Undecoded() {
+		cfg.Warnings = append(cfg.Warnings, "unknown configuration key: "+key.String())
 	}
 	if raw.LogPreviewLines > 0 {
 		cfg.LogPreviewLines = raw.LogPreviewLines
@@ -141,11 +157,27 @@ func DefaultPath() (string, error) {
 
 // Write serializes cfg to path, creating parent dirs as needed.
 func Write(path string, cfg *Config) error {
-	if err := validateLanguage(cfg.Language); err != nil {
+	data, err := Encode(cfg)
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
+	}
+	return os.WriteFile(path, data, 0o666)
+}
+
+// Encode produces the same configuration as Write without touching the file system.
+// Zero values for omitted fields retain the existing write-time defaults.
+func Encode(cfg *Config) ([]byte, error) {
+	if err := validateLanguage(cfg.Language); err != nil {
+		return nil, err
+	}
+	if err := validateServices(cfg.Services); err != nil {
+		return nil, err
+	}
+	if cfg.RefreshInterval < 0 {
+		return nil, fmt.Errorf("refresh_interval: negative duration %s", cfg.RefreshInterval)
 	}
 	showUnreg := cfg.ShowUnregistered
 	raw := rawConfig{
@@ -162,13 +194,30 @@ func Write(path string, cfg *Config) error {
 	if cfg.RefreshInterval > 0 {
 		raw.RefreshInterval = cfg.RefreshInterval.String()
 	}
-	f, err := os.Create(path)
-	if err != nil {
-		return err
+	var data bytes.Buffer
+	if err := toml.NewEncoder(&data).Encode(raw); err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	enc := toml.NewEncoder(f)
-	return enc.Encode(raw)
+	return data.Bytes(), nil
+}
+
+func validateServices(services []Service) error {
+	seen := make(map[string]int, len(services))
+	for i, svc := range services {
+		if strings.TrimSpace(svc.Label) == "" {
+			return fmt.Errorf("[[service]] #%d label: missing or empty", i+1)
+		}
+		if prev, ok := seen[svc.Label]; ok {
+			return fmt.Errorf("[[service]] #%d label: %q duplicates #%d", i+1, svc.Label, prev)
+		}
+		seen[svc.Label] = i + 1
+		for j, port := range svc.Ports {
+			if port < 1 || port > 65535 {
+				return fmt.Errorf("[[service]] #%d ports[%d]: %d outside 1–65535", i+1, j, port)
+			}
+		}
+	}
+	return nil
 }
 
 func validateLanguage(language string) error {

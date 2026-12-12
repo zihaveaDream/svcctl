@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,4 +145,67 @@ func TestLanguage_RejectsUnknownValue(t *testing.T) {
 	contents, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "language = \"en\"\n", string(contents))
+}
+
+func TestRead_FieldValidation(t *testing.T) {
+	for _, tc := range []struct{ input, field string }{
+		{"refresh_interval = \"0s\"", "refresh_interval"},
+		{"refresh_interval = \"-1s\"", "refresh_interval"},
+		{"refresh_interval = \" \"", "refresh_interval"},
+		{"[[service]]\nlabel='  '", "[[service]] #1 label"},
+		{"[[service]]\nlabel='test'\n[[service]]\nlabel='test'", "[[service]] #2 label"},
+		{"[[service]]\nlabel='test'\nports=[0]", "[[service]] #1 ports"},
+		{"[[service]]\nlabel='test'\nports=[80,65536]", "[[service]] #1 ports"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		require.NoError(t, os.WriteFile(path, []byte(tc.input), 0600))
+		_, err := Read(path)
+		assert.ErrorContains(t, err, tc.field)
+	}
+}
+
+func TestRead_WarningsAndDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+ refresh_interval="500ms"
+ show_unregistered=false
+ scan_dirs=[]
+ exclude_prefixes=[]
+ unknown_key="sample"
+ [[service]]
+ label="valid"
+ ports=[1,65535]
+ typo=true`), 0600))
+	cfg, err := Read(path)
+	require.NoError(t, err)
+	require.Equal(t, 500*time.Millisecond, cfg.RefreshInterval)
+	require.False(t, cfg.ShowUnregistered)
+	require.Equal(t, Defaults().ExcludePrefixes, cfg.ExcludePrefixes)
+	require.Equal(t, Defaults().ScanDirs, cfg.ScanDirs)
+	require.Len(t, cfg.Warnings, 3)
+	text := strings.Join(cfg.Warnings, "\n")
+	for _, key := range []string{"refresh_interval", "unknown_key", "service.typo"} {
+		require.Contains(t, text, key)
+	}
+}
+
+func TestRead_LegacyOmittedDuration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte(`refresh_interval=""`), 0600))
+	cfg, err := Read(path)
+	require.NoError(t, err)
+	require.Equal(t, 2*time.Second, cfg.RefreshInterval)
+}
+
+func TestEncode_ChecksFieldsBeforeWriting(t *testing.T) {
+	for _, cfg := range []*Config{{RefreshInterval: -1}, {Services: []Service{{Label: "x", Ports: []int{-1}}}}} {
+		data, err := Encode(cfg)
+		require.Error(t, err)
+		require.Nil(t, data)
+	}
+	cfg := Defaults()
+	cfg.Warnings = []string{"transient warning"}
+	data, err := Encode(cfg)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "transient warning")
 }
