@@ -34,6 +34,7 @@ type Status struct {
 	Enabled      bool
 	EnabledKnown bool
 	Loaded       bool
+	SourcePath   string // plist path reported by launchctl print, when available
 	ExitKnown    bool
 	StatusErr    error
 	EnabledErr   error

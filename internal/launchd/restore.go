@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -35,10 +36,45 @@ func validateTarget(target Target) error {
 	return nil
 }
 
+// CheckSource compares the observed launchd job with the selected plist. An
+// unloaded job or a legacy controller may have no source path to compare.
+// Different path spellings are valid only when they refer to the same file.
+func (s *Status) CheckSource(expected string) error {
+	if s == nil {
+		return errors.New("missing service status")
+	}
+	actual := s.SourcePath
+	if actual == "" {
+		return s.StatusErr
+	}
+	mismatch := fmt.Errorf("%s: launchd path %q does not match selected plist %q", s.Target.Key(), actual, expected)
+	if !filepath.IsAbs(actual) || !filepath.IsAbs(expected) {
+		return mismatch
+	}
+	if actual == expected && filepath.Clean(actual) == actual {
+		return nil
+	}
+	loaded, err := os.Stat(actual)
+	if err != nil {
+		return fmt.Errorf("%w: %w", mismatch, err)
+	}
+	selected, err := os.Stat(expected)
+	if err != nil {
+		return fmt.Errorf("%w: %w", mismatch, err)
+	}
+	if !os.SameFile(loaded, selected) {
+		return mismatch
+	}
+	return nil
+}
+
 // restorePlan deals only in the two recorded dimensions. In particular, do not
 // boot out a loaded, idle service to match an already stopped restore point.
 func restorePlan(st *Status, r RestoreRecord) ([]string, error) {
 	if err := st.Known(); err != nil {
+		return nil, err
+	}
+	if err := st.CheckSource(r.PlistPath); err != nil {
 		return nil, err
 	}
 	var steps []string
@@ -104,7 +140,7 @@ func RestoreVerified(ctx context.Context, c Controller, r RestoreRecord) (*Statu
 		case "start":
 			err = c.Start(r.Target, r.PlistPath)
 		case "verify-running":
-			st, err = waitRunning(ctx, c, r.Target)
+			st, err = waitRunning(ctx, c, r.Target, r.PlistPath)
 			if err != nil {
 				if ctx.Err() != nil && st.Known() != nil {
 					st = readAfterMutation(ctx, c, r.Target)
@@ -134,6 +170,9 @@ func RestoreVerified(ctx context.Context, c Controller, r RestoreRecord) (*Statu
 	if err := st.Known(); err != nil {
 		return st, fail("verify", err)
 	}
+	if err := st.CheckSource(r.PlistPath); err != nil {
+		return st, fail("verify", err)
+	}
 	if st.Enabled != r.WasEnabled || (st.State == StateRunning) != r.WasRunning {
 		return st, fail("verify", fmt.Errorf("%s: state=%s enabled=%t, expected running=%t enabled=%t", r.Target.Key(), st.State, st.Enabled, r.WasRunning, r.WasEnabled))
 	}
@@ -148,13 +187,16 @@ func readAfterMutation(ctx context.Context, c Controller, target Target) *Status
 	return Query(WithContext(readCtx, c), target)
 }
 
-func waitRunning(ctx context.Context, c Controller, target Target) (*Status, error) {
+func waitRunning(ctx context.Context, c Controller, target Target, expectedPath string) (*Status, error) {
 	deadline, cancel := context.WithTimeout(ctx, verificationTimeout)
 	defer cancel()
 	c = WithContext(deadline, c)
 	for {
 		st := Query(c, target)
 		if err := st.Known(); err != nil {
+			return st, err
+		}
+		if err := st.CheckSource(expectedPath); err != nil {
 			return st, err
 		}
 		if st.State == StateRunning {

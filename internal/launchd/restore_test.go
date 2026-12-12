@@ -3,6 +3,8 @@ package launchd
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -212,4 +214,74 @@ func TestFakeLoadedStartLeavesWaitingJobLoaded(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, st.Loaded)
 	require.Equal(t, StateStopped, st.State)
+}
+
+func TestRestoreRejectsDifferentLoadedSource(t *testing.T) {
+	dir := t.TempDir()
+	expected, other := filepath.Join(dir, "expected.plist"), filepath.Join(dir, "another source.plist")
+	for _, path := range []string{expected, other} {
+		require.NoError(t, os.WriteFile(path, []byte("same label"), 0600))
+	}
+	for _, tc := range []struct {
+		phase      string
+		switchedAt int
+		calls      []string
+	}{
+		{"preflight", 1, nil},
+		{"before disable", 2, []string{"bootstrap"}},
+		{"final verification", 3, []string{"bootstrap", "disable"}},
+	} {
+		t.Run(tc.phase, func(t *testing.T) {
+			query := 0
+			var changes []string
+			c := &realController{run: func(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
+				switch args[0] {
+				case "print":
+					query++
+					if query == 1 && tc.switchedAt > 1 {
+						return []byte("Could not find service"), errors.New("not loaded")
+					}
+					src := expected
+					if query >= tc.switchedAt {
+						src = other
+					}
+					return []byte("path = " + src + "\nstate = running\npid = 25\n"), nil
+				case "print-disabled":
+					if query >= 3 {
+						return []byte("demo => disabled"), nil
+					}
+					return []byte("disabled services = {}"), nil
+				default:
+					changes = append(changes, args[0])
+					return nil, nil
+				}
+			}}
+			_, err := RestoreVerified(t.Context(), c, RestoreRecord{Target: UserTarget("demo"), WasRunning: true, WasEnabled: false, PlistPath: expected})
+			require.ErrorContains(t, err, expected)
+			require.ErrorContains(t, err, other)
+			require.Equal(t, tc.calls, changes)
+		})
+	}
+}
+
+func TestCheckSourceAcceptsOnlyMatchingFiles(t *testing.T) {
+	dir := t.TempDir()
+	orig := filepath.Join(dir, "right path.plist")
+	alias := filepath.Join(dir, "alias.plist")
+	missing := filepath.Join(dir, "missing.plist")
+	require.NoError(t, os.WriteFile(orig, []byte("same label"), 0600))
+	require.NoError(t, os.Symlink(orig, alias))
+	st := parsePrint("demo", "service = {\n  path = "+orig+"\n  state = waiting\n}")
+	require.Equal(t, orig, st.SourcePath)
+	require.NoError(t, st.CheckSource(orig))
+	require.NoError(t, st.CheckSource(dir+"/./right path.plist"))
+	require.NoError(t, st.CheckSource(alias))
+	require.Error(t, st.CheckSource(""))
+	require.ErrorContains(t, st.CheckSource(missing), missing)
+	st.SourcePath = missing
+	require.ErrorContains(t, st.CheckSource(orig), missing)
+	st.SourcePath = "relative.plist"
+	require.ErrorContains(t, st.CheckSource(orig), "relative.plist")
+	st.SourcePath = ""
+	require.NoError(t, st.CheckSource(orig))
 }

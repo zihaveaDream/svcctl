@@ -134,6 +134,7 @@ func (f *FakeController) Start(target Target, plistPath string) error {
 			return nil
 		}
 		st.Loaded, st.State, st.PID = true, StateRunning, 1
+		st.SourcePath = plistPath
 		f.statuses[target.Key()] = st
 	}
 	return nil
@@ -152,6 +153,7 @@ func (f *FakeController) Stop(target Target) error {
 	if !f.NoChange {
 		st := f.current(target)
 		st.Loaded, st.State, st.PID = false, StateStopped, 0
+		st.SourcePath = ""
 		f.statuses[target.Key()] = st
 	}
 	return nil
