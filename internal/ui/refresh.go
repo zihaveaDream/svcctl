@@ -16,6 +16,7 @@ type sample struct {
 }
 
 type refreshState struct {
+	pendingSelection                     string
 	seq, reloadID, tickID                uint64
 	last                                 map[string]uint64
 	targets                              map[string]launchd.Target
@@ -109,6 +110,10 @@ func (a *App) acceptBatch(m statusBatchMsg) tea.Cmd {
 	for key, st := range m.statuses {
 		a.applyStatus(key, m.sample, st)
 	}
+	if a.pendingSelection != "" {
+		a.selectKey(a.pendingSelection)
+		a.pendingSelection = ""
+	}
 	return a.afterStatus()
 }
 
@@ -118,7 +123,7 @@ func (a *App) applyStatus(key string, stamp sample, st *launchd.Status) bool {
 		return false
 	}
 	before := a.statuses[key]
-	if before != nil && (before.PID != st.PID || before.State != st.State && st.State != launchd.StateRunning) {
+	if a.pidFor(key) != st.PID || before != nil && before.State != st.State && st.State != launchd.StateRunning {
 		delete(a.metricsByKey, key)
 		delete(a.portsByKey, key)
 		delete(a.lastProxy, key)
@@ -187,6 +192,9 @@ func (a *App) acceptConfig(m configReloadedMsg) tea.Cmd {
 		return func() tea.Msg { return toastMsg{text: text, err: true} }
 	}
 	selected := serviceKey(a.current())
+	if selected == "" {
+		selected = a.pendingSelection
+	}
 	a.configVersion++
 	a.cfg, a.services = m.cfg, m.services
 	a.initTargets()
@@ -207,6 +215,7 @@ func (a *App) acceptConfig(m configReloadedMsg) tea.Cmd {
 	clear(a.previewByKey)
 	clear(a.lastProxy)
 	a.clearDetails()
+	a.pendingSelection = selected
 	a.selectKey(selected)
 	a.sortServices()
 	a.helpOffset, a.lastJumpInitial = 0, 0

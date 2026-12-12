@@ -55,6 +55,7 @@ func waitForMove(ctx context.Context, d time.Duration) bool {
 }
 
 func (a *App) selectionChanged() tea.Cmd {
+	a.pendingSelection = ""
 	a.clearDetails()
 	a.summary = summaryMsg{}
 	s := a.current()

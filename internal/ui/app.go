@@ -348,6 +348,9 @@ func (a *App) View() string {
 	if a.mode == ModeConfirm {
 		return a.renderConfirmation()
 	}
+	if a.compactMain() {
+		return a.renderCompactMain()
+	}
 	footerHeight := a.mainFooterHeight()
 	bodyHeight := a.mainBodyHeight(footerHeight)
 	left := a.renderList(bodyHeight)

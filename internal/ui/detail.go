@@ -181,6 +181,9 @@ func (a *App) serviceIssues(s *discover.Service) []string {
 			}
 		}
 	}
+	if a.lastChangeKey == serviceKey(s) && a.lastChange.err != nil {
+		out = append(out, a.lastChange.message(a.cfg.Language).text)
+	}
 	if a.uncertain[serviceKey(s)] {
 		out = append(out, a.tr("变更结果待核验", "Change awaiting verification"))
 	}

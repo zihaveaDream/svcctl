@@ -85,6 +85,7 @@ func (a *App) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (a *App) handleJumpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "/":
+		a.pendingSelection = ""
 		a.searching = true
 		a.previousFilter, a.previousSelection = a.filter, serviceKey(a.current())
 		a.filter = ""
