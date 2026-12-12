@@ -103,6 +103,7 @@ func ScanConfig(cfg *config.Config) ([]*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scan: %w", err)
 	}
+	cfg.ScannedPlists = len(ps)
 	services := Merge(ps, cfg)
 	// Broken files must be reported even when filtered or missing a label.
 	seen := make(map[string]bool)

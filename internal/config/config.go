@@ -47,6 +47,7 @@ type Config struct {
 	ShowUnregistered bool
 	Services         []Service
 	Warnings         []string // Read-time diagnostics, never persisted.
+	ScannedPlists    int      // Number of files examined, including parse failures.
 }
 
 type rawConfig struct {
