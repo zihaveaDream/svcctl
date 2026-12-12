@@ -120,7 +120,7 @@ func (a *App) fetchMetricsAndPreview() tea.Cmd {
 			return nil
 		}
 		if m.pid > 0 {
-			m.metrics, _ = probe.Metrics(m.pid)
+			m.metrics, _ = probe.MetricsContext(ctx, m.pid)
 		}
 		if ctx.Err() != nil {
 			return nil

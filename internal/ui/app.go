@@ -80,6 +80,8 @@ type App struct {
 	portProbeRunID  uint64
 	portProbeCancel context.CancelFunc
 
+	lastChangeKey         string
+	lastChange            changeResult
 	serviceOperationRunID uint64
 	serviceOperation      *activeServiceOperation
 
@@ -233,12 +235,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case serviceOperationMsg:
-		if a.serviceOperation == nil || m.runID != a.serviceOperation.runID || m.key != a.serviceOperation.key {
-			return a, nil
-		}
-		a.serviceOperation = nil
-		return a, tea.Batch(a.setToast(m.result.text, m.result.err), a.requestStatusRefresh(true))
-
+		return a, a.finishOperation(m)
 	case metricsAndPreviewMsg:
 		a.acceptDetails(m)
 		return a, nil
@@ -288,204 +285,6 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return a.handleMainKey(msg)
 }
 
-func (a *App) cmdStart() tea.Cmd {
-	s := a.current()
-	if s == nil || s.PlistPath == "" {
-		return func() tea.Msg { return toastMsg{text: "no plist for service", err: true} }
-	}
-	target, plistPath, display := s.Target.WithDefaultLabel(s.Label), s.PlistPath, s.Display
-	record, cached := a.cachedRestorePoint(s)
-	return a.beginServiceOperation(s, a.tr("正在启动", "Starting"), func() toastMsg {
-		if err := a.saveRestorePoint(s, record, cached); err != nil {
-			return toastMsg{text: "save restore: " + err.Error(), err: true}
-		}
-		if err := a.controller.Enable(target); err != nil {
-			return toastMsg{text: "enable: " + err.Error(), err: true}
-		}
-		if err := a.controller.Start(target, plistPath); err != nil {
-			return toastMsg{text: "start: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "started " + display}
-	})
-}
-
-func (a *App) cmdStop() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	target, display := s.Target.WithDefaultLabel(s.Label), s.Display
-	record, cached := a.cachedRestorePoint(s)
-	return a.beginServiceOperation(s, a.tr("正在停止", "Stopping"), func() toastMsg {
-		if err := a.saveRestorePoint(s, record, cached); err != nil {
-			return toastMsg{text: "save restore: " + err.Error(), err: true}
-		}
-		if err := a.controller.Stop(target); err != nil {
-			return toastMsg{text: "stop: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "stopped " + display}
-	})
-}
-
-func (a *App) cmdEnable() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	target, display := s.Target.WithDefaultLabel(s.Label), s.Display
-	record, cached := a.cachedRestorePoint(s)
-	return a.beginServiceOperation(s, a.tr("正在启用", "Enabling"), func() toastMsg {
-		if err := a.saveRestorePoint(s, record, cached); err != nil {
-			return toastMsg{text: "save restore: " + err.Error(), err: true}
-		}
-		if err := a.controller.Enable(target); err != nil {
-			return toastMsg{text: "enable: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "enabled " + display}
-	})
-}
-
-func (a *App) cmdDisable() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	target, display := s.Target.WithDefaultLabel(s.Label), s.Display
-	record, cached := a.cachedRestorePoint(s)
-	return a.beginServiceOperation(s, a.tr("正在禁用", "Disabling"), func() toastMsg {
-		if err := a.saveRestorePoint(s, record, cached); err != nil {
-			return toastMsg{text: "save restore: " + err.Error(), err: true}
-		}
-		if err := a.controller.Disable(target); err != nil {
-			return toastMsg{text: "disable: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "disabled " + display}
-	})
-}
-
-func (a *App) cmdDisableAndStop() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	target, display := s.Target.WithDefaultLabel(s.Label), s.Display
-	record, cached := a.cachedRestorePoint(s)
-	return a.beginServiceOperation(s, a.tr("正在禁用并停止", "Disabling and stopping"), func() toastMsg {
-		if err := a.saveRestorePoint(s, record, cached); err != nil {
-			return toastMsg{text: "save restore: " + err.Error(), err: true}
-		}
-		if err := a.controller.Disable(target); err != nil {
-			return toastMsg{text: "disable: " + err.Error(), err: true}
-		}
-		if err := a.controller.Stop(target); err != nil {
-			return toastMsg{text: "stop: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "disabled and stopped " + display}
-	})
-}
-
-func (a *App) cmdRestore() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	target, display := s.Target.WithDefaultLabel(s.Label), s.Display
-	return a.beginServiceOperation(s, a.tr("正在恢复", "Restoring"), func() toastMsg {
-		record, ok, err := a.restoreStore.Get(target)
-		if err != nil {
-			return toastMsg{text: "restore load: " + err.Error(), err: true}
-		}
-		if !ok {
-			return toastMsg{text: "no restore point for " + display, err: true}
-		}
-		if err := a.controller.Restore(record.LaunchdRecord()); err != nil {
-			return toastMsg{text: "restore: " + err.Error(), err: true}
-		}
-		if err := a.restoreStore.Delete(target); err != nil {
-			return toastMsg{text: "restore cleanup: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "restored " + display}
-	})
-}
-
-func (a *App) cmdRestart() tea.Cmd {
-	s := a.current()
-	if s == nil {
-		return nil
-	}
-	target, display := s.Target.WithDefaultLabel(s.Label), s.Display
-	return a.beginServiceOperation(s, a.tr("正在重启", "Restarting"), func() toastMsg {
-		if err := a.controller.Restart(target); err != nil {
-			return toastMsg{text: "restart: " + err.Error(), err: true}
-		}
-		return toastMsg{text: "restarted " + display}
-	})
-}
-
-func (a *App) beginServiceOperation(s *discover.Service, status string, operation func() toastMsg) tea.Cmd {
-	if a.serviceOperation != nil {
-		a.setPendingToast(a.serviceOperation.pending)
-		return nil
-	}
-	a.serviceOperationRunID++
-	target := s.Target.WithDefaultLabel(s.Label)
-	pending := fmt.Sprintf("%s %s…", status, s.Display)
-	a.serviceOperation = &activeServiceOperation{
-		runID:   a.serviceOperationRunID,
-		key:     serviceKey(s),
-		display: s.Display,
-		status:  status + "…",
-		pending: pending,
-	}
-	a.setPendingToast(pending)
-	runID, key, label := a.serviceOperation.runID, a.serviceOperation.key, s.Label
-	return func() tea.Msg {
-		return serviceOperationMsg{
-			runID:  runID,
-			key:    key,
-			label:  label,
-			target: target,
-			result: operation(),
-		}
-	}
-}
-
-func (a *App) cachedRestorePoint(s *discover.Service) (restore.Record, bool) {
-	status := a.statuses[serviceKey(s)]
-	updatedAt := a.statusUpdatedAt[serviceKey(s)]
-	if status == nil || status.State == launchd.StateUnknown || status.State == launchd.StateInvalid ||
-		updatedAt.IsZero() || time.Since(updatedAt) > 5*time.Second {
-		return restore.Record{}, false
-	}
-	return restore.Record{
-		Target:     s.Target.WithDefaultLabel(s.Label),
-		PlistPath:  s.PlistPath,
-		WasEnabled: status.Enabled,
-		WasRunning: status.State == launchd.StateRunning,
-	}, true
-}
-
-func (a *App) saveRestorePoint(s *discover.Service, cached restore.Record, ok bool) error {
-	if ok {
-		return a.restoreStore.Put(cached)
-	}
-	target := s.Target.WithDefaultLabel(s.Label)
-	st, err := a.controller.Status(target)
-	if err != nil {
-		return err
-	}
-	enabled, err := a.controller.IsEnabled(target)
-	if err != nil {
-		return err
-	}
-	return a.restoreStore.Put(restore.Record{
-		Target:     target,
-		PlistPath:  s.PlistPath,
-		WasEnabled: enabled,
-		WasRunning: st.State == launchd.StateRunning,
-	})
-}
-
 func (a *App) cmdProbePorts() tea.Cmd {
 	s := a.current()
 	if s == nil {
@@ -502,11 +301,11 @@ func (a *App) cmdProbePorts() tea.Cmd {
 	runID, key, version := a.portProbeRunID, serviceKey(s), a.configVersion
 	a.portProbeKey = key
 	a.setPendingToast(fmt.Sprintf(a.tr("正在探测 %s 的监听端口…", "Discovering listening ports for %s…"), display))
-	return func() tea.Msg {
+	return a.jobs.command(func() tea.Msg {
 		defer cancel()
 		ports, err := probe.PortsContext(ctx, pid)
 		return portsMsg{key: key, version: version, runID: runID, label: label, display: display, pid: pid, ports: ports, err: err}
-	}
+	})
 }
 
 func (a *App) cancelPortProbe() {
@@ -580,5 +379,5 @@ func (a *App) renderFooter(width int) string {
 	} else if a.toastErr {
 		style = styleToastErr
 	}
-	return style.Render(truncate(a.localizeToast(a.toast), width-2)) + "\n" + bar
+	return style.Render(truncate(cleanProxyText(a.localizeToast(a.toast)), width-2)) + "\n" + bar
 }
