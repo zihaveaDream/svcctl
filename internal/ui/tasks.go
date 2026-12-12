@@ -38,5 +38,6 @@ func (a *App) Close() {
 
 	a.cancelPower()
 	a.exitLogs()
+	a.waitLogs()
 	a.jobs.active.Wait()
 }

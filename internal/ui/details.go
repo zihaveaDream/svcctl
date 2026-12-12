@@ -20,6 +20,7 @@ type metricsAndPreviewMsg struct {
 	pid     int
 	metrics *probe.ProcMetrics
 	preview []string
+	cache   previewCache
 }
 
 type summaryMsg struct {
@@ -31,6 +32,7 @@ type detailsState struct {
 	detailID, summaryID uint64
 	detailCancel        context.CancelFunc
 	summary             summaryMsg
+	caches              map[string]previewCache
 	delay               func(context.Context, time.Duration) bool
 }
 
@@ -110,7 +112,7 @@ func (a *App) fetchMetricsAndPreview() tea.Cmd {
 		return a.readSummary()
 	}
 	key := serviceKey(s)
-	m := metricsAndPreviewMsg{detailDue: detailDue{id: a.detailID, version: a.configVersion, key: key}, pid: a.pidFor(key)}
+	m := metricsAndPreviewMsg{cache: a.caches[key], detailDue: detailDue{id: a.detailID, version: a.configVersion, key: key}, pid: a.pidFor(key)}
 	stderr, stdout, lines := s.StderrLog, s.StdoutLog, a.cfg.LogPreviewLines
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.detailCancel = cancel
@@ -125,10 +127,7 @@ func (a *App) fetchMetricsAndPreview() tea.Cmd {
 		if ctx.Err() != nil {
 			return nil
 		}
-		m.preview = tailLines(stderr, lines)
-		if len(m.preview) == 0 {
-			m.preview = tailLines(stdout, lines)
-		}
+		m.preview = m.cache.read(stderr, stdout, lines)
 		return m
 	})
 	if a.summary.key != key || a.summary.version != a.configVersion {
@@ -145,5 +144,9 @@ func (a *App) acceptDetails(m metricsAndPreviewMsg) {
 	} else {
 		a.metricsByKey[m.key] = m.metrics
 	}
+	if a.caches == nil {
+		a.caches = make(map[string]previewCache)
+	}
+	a.caches[m.key] = m.cache
 	a.previewByKey[m.key] = m.preview
 }
