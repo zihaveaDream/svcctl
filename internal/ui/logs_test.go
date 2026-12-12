@@ -245,3 +245,34 @@ func TestLogsWaitingReaderStopsOnExit(t *testing.T) {
 	require.Nil(t, a.activeLog)
 	require.Nil(t, a.pendingLog)
 }
+
+func TestLogsLongPathKeepsSwitchFailureVisible(t *testing.T) {
+	a := testModeApp(t, launchd.NewFake(), modeService{label: "Alpha"})
+	defer func() { a.exitLogs(); a.waitLogs() }()
+	dir := t.TempDir()
+	a.current().StderrLog = filepath.Join(dir, "stderr")
+	a.current().StdoutLog = filepath.Join(dir, strings.Repeat("missing-", 16)+"stdout")
+	require.NoError(t, os.WriteFile(a.current().StderrLog, []byte("still following\n"), 0600))
+	_, read := a.Update(a.enterLogs()())
+	require.NotNil(t, read)
+	active := a.activeLog
+	_, switchLog := a.Update(runeKey('f'))
+	require.NotNil(t, switchLog)
+	failure := switchLog().(logOpenedMsg)
+	require.ErrorIs(t, failure.err, os.ErrNotExist)
+	a.Update(failure)
+	require.Same(t, active, a.activeLog)
+	require.Equal(t, "stderr", a.logSource)
+	a.width, a.height = 80, 24
+	require.Contains(t, a.renderLogs(), "stdout: no such file or directory")
+	require.Contains(t, a.logErr, "open "+a.current().StdoutLog)
+	a.width, a.height = 34, 12
+	require.Contains(t, a.renderLogs(), "stdout: no such file")
+
+	// A wrapped file error must keep the higher-level operation.
+	_, switchLog = a.Update(runeKey('f'))
+	failure = switchLog().(logOpenedMsg)
+	failure.err = fmt.Errorf("start tail: %w", failure.err)
+	a.Update(failure)
+	require.Equal(t, "stdout: "+failure.err.Error(), a.logErr)
+}

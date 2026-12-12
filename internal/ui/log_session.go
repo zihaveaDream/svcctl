@@ -109,6 +109,15 @@ func (a *App) openLog(source string, fallback bool) tea.Cmd {
 	}
 }
 
+// Put the reason before long paths. Only reorder direct file errors so a
+// wrapped failure keeps the operation that produced it (e.g. start tail).
+func logFailure(source string, err error) string {
+	if pathErr, ok := err.(*os.PathError); ok {
+		return source + ": " + pathErr.Err.Error() + " · " + pathErr.Op + " " + pathErr.Path
+	}
+	return source + ": " + err.Error()
+}
+
 func (m logOpenedMsg) applyLog(a *App) tea.Cmd {
 	if a.mode != ModeLogs || a.pendingLog == nil || a.pendingLog.logIdentity != m.logIdentity {
 		if a.activeLog == nil || a.activeLog.logIdentity != m.logIdentity {
@@ -125,7 +134,7 @@ func (m logOpenedMsg) applyLog(a *App) tea.Cmd {
 		if a.logSource == "" {
 			a.logSource = m.source
 		}
-		a.logErr = m.source + ": " + m.err.Error()
+		a.logErr = logFailure(m.source, m.err)
 		return nil
 	}
 	if a.activeLog != nil {
@@ -187,7 +196,7 @@ func (m logBatchMsg) applyLog(a *App) tea.Cmd {
 		a.activeLog.cancel()
 		a.activeLog = nil
 		if m.err != nil {
-			a.logErr = m.source + ": " + m.err.Error()
+			a.logErr = logFailure(m.source, m.err)
 		} else {
 			a.logErr = a.tr("日志跟踪已结束", "Log stream closed")
 		}
