@@ -86,16 +86,16 @@ func TestProxyView_StartCancelAndIgnoreStaleResult(t *testing.T) {
 	assert.Equal(t, ModeMain, app.mode)
 	assert.Nil(t, app.proxyCancel)
 	assert.False(t, app.proxyTesting)
-	_, _ = app.Update(proxyTestMsg{runID: oldID, key: key, result: &probe.ProxyTestResult{IP: "203.0.113.1"}})
+	_, _ = app.Update(proxyTestMsg{runID: oldID, key: key, pid: 123, result: &probe.ProxyTestResult{IP: "203.0.113.1"}})
 	assert.Empty(t, app.lastProxy)
 	_, _ = app.handleMainKey(runeKey('t'))
-	_, _ = app.Update(proxyTestMsg{runID: oldID, key: key, result: &probe.ProxyTestResult{IP: "203.0.113.1"}})
+	_, _ = app.Update(proxyTestMsg{runID: oldID, key: key, pid: 123, result: &probe.ProxyTestResult{IP: "203.0.113.1"}})
 	assert.True(t, app.proxyTesting)
-	_, _ = app.Update(proxyTestMsg{runID: app.proxyRunID, key: key, label: "Hysteria",
+	_, _ = app.Update(proxyTestMsg{runID: app.proxyRunID, key: key, pid: 123, label: "Hysteria",
 		ports: []int{11802}, livePorts: true, result: &probe.ProxyTestResult{IP: "203.0.113.2"}})
 	assert.False(t, app.proxyTesting)
 	assert.Equal(t, "203.0.113.2", app.lastProxy[key].IP)
-	assert.Equal(t, []int{11802}, app.portsByLabel["Hysteria"])
+	assert.Equal(t, []int{11802}, app.portsByKey["user/Hysteria"])
 }
 
 func TestProxyView_CanRunAgainFromCompletedResult(t *testing.T) {
@@ -107,7 +107,7 @@ func TestProxyView_CanRunAgainFromCompletedResult(t *testing.T) {
 	require.NotNil(t, firstCmd)
 	firstID, key := app.proxyRunID, app.proxyServiceKey
 	_, _ = app.Update(proxyTestMsg{
-		runID: firstID, key: key, label: "Hysteria", result: &probe.ProxyTestResult{IP: "203.0.113.1"},
+		runID: firstID, key: key, pid: 123, label: "Hysteria", result: &probe.ProxyTestResult{IP: "203.0.113.1"},
 	})
 	assert.False(t, app.proxyTesting)
 
@@ -117,7 +117,7 @@ func TestProxyView_CanRunAgainFromCompletedResult(t *testing.T) {
 	assert.Greater(t, secondID, firstID)
 	assert.True(t, app.proxyTesting)
 	_, _ = app.Update(proxyTestMsg{
-		runID: secondID, key: key, label: "Hysteria", result: &probe.ProxyTestResult{IP: "203.0.113.2"},
+		runID: secondID, key: key, pid: 123, label: "Hysteria", result: &probe.ProxyTestResult{IP: "203.0.113.2"},
 	})
 	assert.False(t, app.proxyTesting)
 	assert.Equal(t, "203.0.113.2", app.lastProxy[key].IP)

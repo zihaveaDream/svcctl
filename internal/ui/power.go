@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 
 	"svcctl/internal/power"
@@ -97,4 +98,43 @@ func viewWidth(width int) int {
 		return 60
 	}
 	return width - 4
+}
+
+type powerState struct {
+	powerSnapshot *power.Snapshot
+	powerErr      string
+}
+type powerSnapshotMsg struct {
+	snapshot *power.Snapshot
+	err      error
+}
+
+func (a *App) fetchPowerSnapshot() tea.Cmd {
+	return func() tea.Msg {
+		snapshot, err := power.Capture()
+		return powerSnapshotMsg{snapshot: snapshot, err: err}
+	}
+}
+
+func (a *App) acceptPower(m powerSnapshotMsg) tea.Cmd {
+
+	if m.err != nil {
+		a.powerErr = m.err.Error()
+		return nil
+	}
+	a.powerErr = ""
+	a.powerSnapshot = m.snapshot
+	return nil
+
+}
+func (a *App) handlePowerKey(m tea.KeyMsg) tea.Cmd {
+	switch m.String() {
+	case "q", "esc":
+		a.mode = ModeMain
+		return nil
+	case "r":
+		return a.fetchPowerSnapshot()
+	}
+	return nil
+
 }

@@ -27,6 +27,9 @@ const (
 )
 
 func (a *App) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if a.searching && msg.Type != tea.KeyCtrlC {
+		return a, a.searchKey(msg)
+	}
 	switch msg.String() {
 	case "ctrl+c":
 		return a, tea.Quit
@@ -72,7 +75,7 @@ func (a *App) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case "P":
 		a.mode = ModePower
-		return a, fetchPowerSnapshot()
+		return a, a.fetchPowerSnapshot()
 	case "H":
 		return a, a.toggleUnregistered()
 	}
@@ -81,6 +84,12 @@ func (a *App) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (a *App) handleJumpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
+	case "/":
+		a.searching = true
+		a.previousFilter, a.previousSelection = a.filter, serviceKey(a.current())
+		a.filter = ""
+		a.clampSelectionToVisible()
+		return a, nil
 	case "enter":
 		a.keyMode = KeyModeControl
 		a.lastJumpInitial = 0
@@ -97,6 +106,11 @@ func (a *App) handleJumpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) handleControlKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if strings.Contains("SsadDRreptl", msg.String()) && len(msg.String()) == 1 {
+		if s := a.current(); s == nil || s.Missing || s.LoadError != "" || s.PlistPath == "" {
+			return a, func() tea.Msg { return toastMsg{text: "no service selected", err: true} }
+		}
+	}
 	switch msg.String() {
 	case "S":
 		return a, a.cmdStart()
@@ -124,7 +138,7 @@ func (a *App) handleControlKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.cmdCurlTest()
 	case "P":
 		a.mode = ModePower
-		return a, fetchPowerSnapshot()
+		return a, a.fetchPowerSnapshot()
 	case "H":
 		return a, a.toggleUnregistered()
 	case "f":
@@ -232,6 +246,9 @@ func (a *App) lessService(left, right *discover.Service) bool {
 			}
 			return leftPID < rightPID
 		}
+		if leftName == rightName {
+			return serviceKey(left) < serviceKey(right)
+		}
 		return leftName < rightName
 	}
 	if leftName == rightName {
@@ -247,7 +264,7 @@ func (a *App) servicePID(s *discover.Service) int {
 	if s == nil {
 		return 0
 	}
-	if st := a.statuses[s.Label]; st != nil {
+	if st := a.statuses[serviceKey(s)]; st != nil {
 		return st.PID
 	}
 	return 0
@@ -306,7 +323,7 @@ func (a *App) sortLabel() string {
 func (a *App) modeGuideText() string {
 	switch a.keyMode {
 	case KeyModeJump:
-		return a.tr("A-Z 首字母跳转/循环，n 名称排序，p PID 排序，enter 进入 CONTROL，esc/q 返回 NORMAL", "A-Z jump/cycle, n sort by name, p sort by PID, enter -> CONTROL, esc/q -> NORMAL")
+		return a.tr("/ 筛选，A-Z 首字母跳转/循环，n 名称排序，p PID 排序，enter 进入 CONTROL，esc/q 返回 NORMAL", "/ filter, A-Z jump/cycle, n sort by name, p sort by PID, enter -> CONTROL, esc/q -> NORMAL")
 	case KeyModeControl:
 		return a.tr("t 代理测试，p 端口探测；完整操作见下方；f 进入 JUMP，esc/q 返回 NORMAL", "t proxy test, p ports; all actions below; f -> JUMP, esc/q -> NORMAL")
 	default:
@@ -319,6 +336,7 @@ func (a *App) modeKeyHints() []keyHint {
 	case KeyModeJump:
 		return []keyHint{
 			{"A-Z", a.tr("跳转", "jump")},
+			{"/", a.tr("筛选", "filter")},
 			{"n", a.tr("名称排序", "name sort")},
 			{"p", a.tr("PID 排序", "PID sort")},
 			{"enter", a.tr("控制模式", "control")},

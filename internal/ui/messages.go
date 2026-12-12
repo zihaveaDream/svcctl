@@ -4,7 +4,6 @@ import (
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
-	"svcctl/internal/power"
 	"svcctl/internal/probe"
 )
 
@@ -29,6 +28,7 @@ type configReloadedMsg struct {
 }
 
 type portsMsg struct {
+	key     string
 	runID   uint64
 	label   string
 	display string
@@ -43,6 +43,8 @@ type metricsMsg struct {
 }
 
 type proxyTestMsg struct {
+	version   uint64
+	pid       int
 	runID     uint64
 	key       string
 	label     string
@@ -67,22 +69,9 @@ type toastMsg struct {
 
 type clearToastMsg struct{}
 
-type logLineMsg struct {
-	label string
-	line  string
-}
-
-type logStreamClosedMsg struct {
-	label string
-}
-
 type metricsAndPreviewMsg struct {
+	key     string
 	label   string
 	metrics *probe.ProcMetrics
 	preview []string
-}
-
-type powerSnapshotMsg struct {
-	snapshot *power.Snapshot
-	err      error
 }

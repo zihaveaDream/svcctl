@@ -156,8 +156,8 @@ func testModeApp(t *testing.T, fake *launchd.FakeController, specs ...modeServic
 			PID:     specs[i].pid,
 		}
 		fake.Set(s.Label, st)
-		app.statuses[s.Label] = st
-		app.statusUpdatedAt[s.Label] = time.Now()
+		app.statuses[serviceKey(s)] = st
+		app.statusUpdatedAt[serviceKey(s)] = time.Now()
 	}
 	return app
 }

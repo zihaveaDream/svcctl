@@ -12,11 +12,12 @@ import (
 
 func (a *App) renderDetail(height int) string {
 	_, detailWidth := a.panelWidths()
-	if len(a.services) == 0 {
+	s := a.current()
+	if s == nil {
 		return fixedPanelStyle(styleDetailBox, height).Width(detailWidth).Render(a.tr("（无服务）", "(no service)"))
 	}
-	s := a.services[a.selected]
-	st := a.statuses[s.Label]
+
+	st := a.statuses[serviceKey(s)]
 	textWidth := detailTextWidth(detailWidth)
 	valueWidth := detailValueWidth(detailWidth)
 
@@ -53,7 +54,7 @@ func (a *App) renderDetail(height int) string {
 	if len(s.Ports) > 0 {
 		field("配置端口", "Cfg Ports", fmt.Sprint(s.Ports))
 	}
-	if ports, ok := a.portsByLabel[s.Label]; ok {
+	if ports, ok := a.portsByKey[serviceKey(s)]; ok {
 		field("监听端口", "Live Ports", fmt.Sprint(ports))
 	}
 	if r := a.lastProxy[serviceKey(s)]; r != nil {
@@ -73,12 +74,12 @@ func (a *App) renderDetail(height int) string {
 	if s.PlistPath != "" {
 		field("Plist", "Plist", s.PlistPath)
 	}
-	if pm, ok := a.metricsByLabel[s.Label]; ok && pm != nil && pm.Etime != "" {
+	if pm, ok := a.metricsByKey[serviceKey(s)]; ok && pm != nil && pm.Etime != "" {
 		field("运行时长", "Uptime", pm.Etime)
 		field("CPU", "CPU", fmt.Sprintf("%.1f%%", pm.CPUPercent))
 		field("内存", "RSS", humanBytes(pm.RSSBytes))
 	}
-	if preview, ok := a.previewByLabel[s.Label]; ok && len(preview) > 0 {
+	if preview, ok := a.previewByKey[serviceKey(s)]; ok && len(preview) > 0 {
 		fmt.Fprintf(&b, "\n%s\n", a.tr("最近日志:", "Recent log:"))
 		for _, line := range preview {
 			fmt.Fprintf(&b, "  %s\n", truncate(line, textWidth-2))

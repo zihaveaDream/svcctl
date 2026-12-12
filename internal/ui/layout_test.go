@@ -67,7 +67,7 @@ func TestMainView_HeightStaysFixedWhenTextContentChanges(t *testing.T) {
 	short := app.View()
 
 	app.services[0].Description = strings.Repeat("long description ", 12)
-	app.previewByLabel[app.services[0].Label] = []string{
+	app.previewByKey[serviceKey(app.services[0])] = []string{
 		"first preview line",
 		"second preview line",
 		"third preview line",
@@ -141,9 +141,11 @@ func TestMainView_NarrowTerminalFitsSystemServiceAndChineseDescription(t *testin
 			t.Run(fmt.Sprintf("%d/%d", width, keyMode), func(t *testing.T) {
 				app := testModeApp(t, launchd.NewFake(), modeService{label: "VeryLongSystemServiceLabel", pid: 123456})
 				app.width, app.height, app.keyMode = width, 24, keyMode
+				st := app.statuses[serviceKey(app.services[0])]
 				app.services[0].Target = launchd.SystemTarget(app.services[0].Label)
+				app.statuses[serviceKey(app.services[0])] = st
 				app.services[0].Description = strings.Repeat("中文系统服务说明", 8)
-				app.statuses[app.services[0].Label].Enabled = false
+				st.Enabled = false
 
 				view := app.View()
 				assert.Equal(t, 24, lipgloss.Height(view))

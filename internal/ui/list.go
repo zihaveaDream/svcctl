@@ -18,10 +18,10 @@ func (a *App) renderList(height int) string {
 	title := lipgloss.NewStyle().Bold(true).Render("svcctl") + " " + styleVersion.Render(buildinfo.Short())
 	lines = append(lines, fitText(title, rowWidth))
 	for i, s := range a.services {
-		if !s.Registered && !a.showUnregistered {
+		if !a.isVisible(i) {
 			continue
 		}
-		st := a.statuses[s.Label]
+		st := a.statuses[serviceKey(s)]
 		running := st != nil && st.State == launchd.StateRunning
 		crashed := st != nil && st.State == launchd.StateCrashed
 		missing := s.Missing

@@ -3,8 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -13,7 +11,6 @@ import (
 	"svcctl/internal/config"
 	"svcctl/internal/discover"
 	"svcctl/internal/launchd"
-	"svcctl/internal/power"
 	"svcctl/internal/probe"
 	"svcctl/internal/restore"
 )
@@ -30,19 +27,25 @@ const (
 )
 
 type App struct {
-	cfg              *config.Config
-	cfgPath          string
-	controller       launchd.Controller
-	restoreStore     *restore.Store
-	services         []*discover.Service
-	selected         int
-	mode             Mode
-	keyMode          KeyMode
-	sortField        SortField
-	sortDesc         bool
-	lastJumpInitial  rune
-	showUnregistered bool
+	cfg               *config.Config
+	cfgPath           string
+	controller        launchd.Controller
+	restoreStore      *restore.Store
+	services          []*discover.Service
+	selected          int
+	visible           []int
+	filter            string
+	previousFilter    string
+	previousSelection string
+	searching         bool
+	mode              Mode
+	keyMode           KeyMode
+	sortField         SortField
+	sortDesc          bool
+	lastJumpInitial   rune
+	showUnregistered  bool
 
+	configVersion    uint64
 	statuses         map[string]*launchd.Status
 	statusUpdatedAt  map[string]time.Time
 	statusRunID      uint64
@@ -71,20 +74,12 @@ type App struct {
 	serviceOperationRunID uint64
 	serviceOperation      *activeServiceOperation
 
-	// per-service ctx for log streaming
-	logCtx    context.Context
-	logCancel context.CancelFunc
-	logBuf    []string
-	logCap    int
-	logSource string // "stdout" or "stderr"
-	logCh     <-chan string
-
-	portsByLabel   map[string][]int
-	lastProxy      map[string]*probe.ProxyTestResult
-	metricsByLabel map[string]*probe.ProcMetrics
-	previewByLabel map[string][]string
-	powerSnapshot  *power.Snapshot
-	powerErr       string
+	logState
+	powerState
+	portsByKey   map[string][]int
+	lastProxy    map[string]*probe.ProxyTestResult
+	metricsByKey map[string]*probe.ProcMetrics
+	previewByKey map[string][]string
 }
 
 type activeServiceOperation struct {
@@ -105,16 +100,17 @@ func NewApp(cfg *config.Config, cfgPath string, controller launchd.Controller, s
 		services:         services,
 		statuses:         map[string]*launchd.Status{},
 		statusUpdatedAt:  map[string]time.Time{},
-		logCap:           1000,
-		portsByLabel:     map[string][]int{},
+		logState:         logState{logCap: 1000},
+		portsByKey:       map[string][]int{},
 		lastProxy:        map[string]*probe.ProxyTestResult{},
-		metricsByLabel:   map[string]*probe.ProcMetrics{},
-		previewByLabel:   map[string][]string{},
+		metricsByKey:     map[string]*probe.ProcMetrics{},
+		previewByKey:     map[string][]string{},
 		showUnregistered: cfg.ShowUnregistered,
 	}
 	if a.cfg.RefreshInterval == 0 {
 		a.cfg.RefreshInterval = 2 * time.Second
 	}
+	a.clampSelectionToVisible()
 	return a
 }
 
@@ -136,7 +132,7 @@ func (a *App) requestStatusRefresh(force bool) tea.Cmd {
 	a.statusRunID++
 	runID := a.statusRunID
 	a.statusRefreshing = true
-	return fetchStatuses(a.controller, a.services, runID)
+	return fetchStatuses(a.controller, append([]*discover.Service(nil), a.services...), runID)
 }
 
 func fetchStatuses(c launchd.Controller, svcs []*discover.Service, runID uint64) tea.Cmd {
@@ -153,33 +149,33 @@ func fetchStatuses(c launchd.Controller, svcs []*discover.Service, runID uint64)
 			for _, s := range svcs {
 				target := s.Target.WithDefaultLabel(s.Label)
 				if s.Missing {
-					m[s.Label] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
+					m[serviceKey(s)] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
 					continue
 				}
 				status := snapshot[target.Key()]
 				if status == nil {
 					status = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateUnknown, Enabled: true}
 				}
-				m[s.Label] = status
+				m[serviceKey(s)] = status
 			}
 			return statusBatchMsg{runID: runID, statuses: m}
 		}
 		for _, s := range svcs {
 			target := s.Target.WithDefaultLabel(s.Label)
 			if s.Missing {
-				m[s.Label] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
+				m[serviceKey(s)] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateInvalid, Enabled: true}
 				continue
 			}
 			st, err := c.Status(target)
 			if err != nil {
-				m[s.Label] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateUnknown, Enabled: true}
+				m[serviceKey(s)] = &launchd.Status{Label: s.Label, Target: target, State: launchd.StateUnknown, Enabled: true}
 				continue
 			}
 			enabled, err := c.IsEnabled(target)
 			if err == nil {
 				st.Enabled = enabled
 			}
-			m[s.Label] = st
+			m[serviceKey(s)] = st
 		}
 		return statusBatchMsg{runID: runID, statuses: m}
 	}
@@ -211,29 +207,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a.handleProxyKey(m)
 		}
 		if a.mode == ModePower {
-			switch m.String() {
-			case "q", "esc":
-				a.mode = ModeMain
-				return a, nil
-			case "r":
-				return a, fetchPowerSnapshot()
-			}
-			return a, nil
+			return a, a.handlePowerKey(m)
 		}
 		if a.mode == ModeLogs {
-			switch m.String() {
-			case "q", "esc":
-				a.exitLogs()
-				return a, nil
-			case "f":
-				if a.logSource == "stderr" {
-					a.logSource = "stdout"
-				} else {
-					a.logSource = "stderr"
-				}
-				return a, a.enterLogs()
-			}
-			return a, nil
+			return a, a.handleLogsKey(m)
 		}
 		if a.mode == ModeConfirm {
 			switch m.String() {
@@ -268,6 +245,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.statuses[k] = v
 			a.statusUpdatedAt[k] = updatedAt
 		}
+		if a.filter != "" {
+			a.clampSelectionToVisible()
+		}
 		if a.sortField == SortPID {
 			a.sortServices()
 		}
@@ -278,13 +258,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case serviceStatusMsg:
 		if m.status != nil {
-			a.statuses[m.label] = m.status
-			a.statusUpdatedAt[m.label] = time.Now()
+			a.statuses[m.status.Target.Key()] = m.status
+			a.statusUpdatedAt[m.status.Target.Key()] = time.Now()
+		}
+		if a.filter != "" {
+			a.clampSelectionToVisible()
 		}
 		if a.sortField == SortPID {
 			a.sortServices()
 		}
-		if current := a.current(); current != nil && current.Label == m.label && a.mode == ModeMain {
+		if current := a.current(); current != nil && m.status != nil && serviceKey(current) == m.status.Target.Key() && a.mode == ModeMain {
 			return a, a.fetchMetricsAndPreview()
 		}
 		return a, nil
@@ -300,7 +283,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.err != nil {
 			return a, a.setToast(m.err.Error(), true)
 		}
-		a.portsByLabel[m.label] = m.ports
+		a.portsByKey[m.key] = m.ports
 		if len(m.ports) == 0 {
 			message := fmt.Sprintf(a.tr("未发现 %s 的 TCP 监听端口（PID %d）", "No TCP listening ports found for %s (PID %d)"), m.display, m.pid)
 			return a, a.setToast(message, true)
@@ -309,7 +292,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.setToast(message, false)
 
 	case proxyTestMsg:
-		if m.runID != a.proxyRunID || m.key != a.proxyServiceKey {
+		if m.runID != a.proxyRunID || m.key != a.proxyServiceKey || m.version != a.configVersion || m.pid != a.pidFor(m.key) {
 			return a, nil
 		}
 		a.proxyTesting = false
@@ -320,7 +303,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.proxyPorts, a.proxyNote = m.ports, m.note
 		a.lastProxy[m.key] = m.result
 		if m.livePorts {
-			a.portsByLabel[m.label] = m.ports
+			a.portsByKey[m.key] = m.ports
 		}
 		return a, nil
 
@@ -334,9 +317,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case metricsAndPreviewMsg:
 		if m.metrics != nil {
-			a.metricsByLabel[m.label] = m.metrics
+			a.metricsByKey[m.key] = m.metrics
 		}
-		a.previewByLabel[m.label] = m.preview
+		a.previewByKey[m.key] = m.preview
 		return a, nil
 
 	case configReloadedMsg:
@@ -361,14 +344,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 
 	case powerSnapshotMsg:
-		if m.err != nil {
-			a.powerErr = m.err.Error()
-			return a, nil
-		}
-		a.powerErr = ""
-		a.powerSnapshot = m.snapshot
-		return a, nil
-
+		return a, a.acceptPower(m)
 	case toastMsg:
 		return a, a.setToast(m.text, m.err)
 
@@ -379,16 +355,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
-	case logLineMsg:
-		a.logBuf = append(a.logBuf, m.line)
-		if len(a.logBuf) > a.logCap {
-			a.logBuf = a.logBuf[len(a.logBuf)-a.logCap:]
-		}
-		return a, readLogLine(m.label, a.logCh)
-
-	case logStreamClosedMsg:
-		return a, nil
-
+	case logMessage:
+		return a, m.applyLog(a)
 	case editorDoneMsg:
 		if m.err != nil {
 			return a, func() tea.Msg { return toastMsg{text: m.err.Error(), err: true} }
@@ -408,39 +376,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return a.handleMainKey(msg)
-}
-
-// isVisible reports whether the service at index i should be rendered
-// given the current showUnregistered setting.
-func (a *App) isVisible(i int) bool {
-	if i < 0 || i >= len(a.services) {
-		return false
-	}
-	s := a.services[i]
-	return s.Registered || a.showUnregistered
-}
-
-// clampSelectionToVisible moves the selection to the nearest visible
-// service if the currently-selected row is now hidden. Falls back to 0
-// when no service is visible.
-func (a *App) clampSelectionToVisible() {
-	if a.isVisible(a.selected) {
-		return
-	}
-	// Try forward first, then backward.
-	for i := a.selected + 1; i < len(a.services); i++ {
-		if a.isVisible(i) {
-			a.selected = i
-			return
-		}
-	}
-	for i := a.selected - 1; i >= 0; i-- {
-		if a.isVisible(i) {
-			a.selected = i
-			return
-		}
-	}
-	a.selected = 0
 }
 
 func (a *App) cmdStart() tea.Cmd {
@@ -606,8 +541,8 @@ func (a *App) beginServiceOperation(s *discover.Service, status string, operatio
 }
 
 func (a *App) cachedRestorePoint(s *discover.Service) (restore.Record, bool) {
-	status := a.statuses[s.Label]
-	updatedAt := a.statusUpdatedAt[s.Label]
+	status := a.statuses[serviceKey(s)]
+	updatedAt := a.statusUpdatedAt[serviceKey(s)]
 	if status == nil || status.State == launchd.StateUnknown || status.State == launchd.StateInvalid ||
 		updatedAt.IsZero() || time.Since(updatedAt) > 5*time.Second {
 		return restore.Record{}, false
@@ -641,20 +576,13 @@ func (a *App) saveRestorePoint(s *discover.Service, cached restore.Record, ok bo
 	})
 }
 
-func (a *App) current() *discover.Service {
-	if a.selected < 0 || a.selected >= len(a.services) {
-		return nil
-	}
-	return a.services[a.selected]
-}
-
 func (a *App) cmdProbePorts() tea.Cmd {
 	s := a.current()
 	if s == nil {
 		return func() tea.Msg { return toastMsg{text: "no service selected", err: true} }
 	}
 	a.cancelPortProbe()
-	st := a.statuses[s.Label]
+	st := a.statuses[serviceKey(s)]
 	if st == nil || st.PID == 0 {
 		return func() tea.Msg { return toastMsg{text: "no PID", err: true} }
 	}
@@ -666,7 +594,7 @@ func (a *App) cmdProbePorts() tea.Cmd {
 	return func() tea.Msg {
 		defer cancel()
 		ports, err := probe.PortsContext(ctx, pid)
-		return portsMsg{runID: runID, label: label, display: display, pid: pid, ports: ports, err: err}
+		return portsMsg{key: serviceKey(s), runID: runID, label: label, display: display, pid: pid, ports: ports, err: err}
 	}
 }
 
@@ -698,7 +626,7 @@ func (a *App) fetchMetricsAndPreview() tea.Cmd {
 	if s == nil {
 		return nil
 	}
-	st := a.statuses[s.Label]
+	st := a.statuses[serviceKey(s)]
 	label := s.Label
 	stderrLog := s.StderrLog
 	stdoutLog := s.StdoutLog
@@ -719,32 +647,8 @@ func (a *App) fetchMetricsAndPreview() tea.Cmd {
 		if len(preview) == 0 {
 			preview = tailLines(stdoutLog, previewLines)
 		}
-		return metricsAndPreviewMsg{label: label, metrics: m, preview: preview}
+		return metricsAndPreviewMsg{key: serviceKey(s), label: label, metrics: m, preview: preview}
 	}
-}
-
-func tailLines(path string, n int) []string {
-	if path == "" || n <= 0 {
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.Size() <= 0 {
-		return nil
-	}
-	data, err := readTailBytes(f, st.Size(), n)
-	if err != nil {
-		return nil
-	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return lines
 }
 
 func reloadConfigCmd(path string) tea.Cmd {
@@ -758,13 +662,6 @@ func reloadConfigCmd(path string) tea.Cmd {
 			return configReloadedMsg{err: fmt.Errorf("scan: %w", err)}
 		}
 		return configReloadedMsg{cfg: cfg, services: discover.Merge(plists, cfg)}
-	}
-}
-
-func fetchPowerSnapshot() tea.Cmd {
-	return func() tea.Msg {
-		snapshot, err := power.Capture()
-		return powerSnapshotMsg{snapshot: snapshot, err: err}
 	}
 }
 
@@ -807,6 +704,9 @@ func lipglossJoin(a, b string) string {
 func (a *App) renderFooter(width int) string {
 	width = a.footerWidth(width)
 	bar := a.renderStatusBar(width)
+	if hint := a.filterHint(); hint != "" {
+		bar = truncate(hint, width) + "\n" + bar
+	}
 	if a.toast == "" {
 		return bar
 	}
