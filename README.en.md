@@ -8,7 +8,7 @@
 
 [简体中文](README.md) · English · [Download for Apple Silicon](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) · [v0.2.0 release](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
 
-[![Version v0.2.0](https://img.shields.io/badge/version-v0.2.0-2563a6?style=flat-square)](https://github.com/zihaveaDream/svcctl/releases/tag/v0.2.0)
+[![Version v0.2.1](https://img.shields.io/badge/version-v0.2.1-2563a6?style=flat-square)](internal/buildinfo/version.go)
 [![Go 1.24.2](https://img.shields.io/badge/Go-1.24.2-007d9c?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Bubble Tea v1.3.10](https://img.shields.io/badge/UI-Bubble%20Tea%20v1.3.10-7257a8?style=flat-square)](go.mod)
 [![Lip Gloss v1.1.0](https://img.shields.io/badge/Style-Lip%20Gloss%20v1.1.0-9a457d?style=flat-square)](go.mod)
@@ -40,7 +40,7 @@ The v0.2.0 interface is shown with sample services, log lines and diagnostic res
 
 ## Install
 
-Downloading release assets requires access to this repository.
+The current source builds `svcctl v0.2.1`. See [Development](#development) to build it. The download links below are for `v0.2.0` and require repository access.
 
 On an **Apple Silicon Mac**, download the [macOS arm64 executable](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/svcctl-v0.2.0-darwin-arm64) and the [SHA256 checksums](https://github.com/zihaveaDream/svcctl/releases/download/v0.2.0/SHA256SUMS.txt) into the same directory. Verify and install from that directory:
 
@@ -70,6 +70,8 @@ Add the `export` line to `~/.zshrc` to keep `svcctl` on your path in future term
 
 The list uses green `●` for running, red `✗` for a stopped process with a nonzero last exit code and yellow `⚠` for a registered label with a missing plist. For a gray `○`, read **State** in the detail pane to distinguish a stopped service from an unknown state. A dimmed name means the service came from the scan and has no entry in the svcctl configuration.
 
+Services with the same label in different domains appear on separate rows. A registration that matches both keeps both visible and leaves their metadata unchanged. Missing or invalid plists, conflicting sources in one domain and changes in directory classification block service actions. Press `?` and then `End` for paths and diagnostics.
+
 ### Main screen
 
 The app opens in NORMAL mode. The footer shows the keys for the active mode and wraps to fit the terminal. Keys are case-sensitive.
@@ -81,17 +83,20 @@ The app opens in NORMAL mode. The footer shows the keys for the active mode and 
 | NORMAL | `f`, `c` | Enter JUMP or CONTROL |
 | NORMAL and CONTROL | `H`, `P` | Toggle unregistered services or open power diagnostics |
 | JUMP | `A–Z` | Jump by initial and repeat to cycle. Uppercase letters avoid reserved lowercase keys |
+| JUMP | `/` | Search names and label substrings. `Enter` applies the filter, `Esc` cancels and restores the selection. Press `/` then `Enter` to clear |
 | JUMP | `n`, `p`, `Enter` | Sort by name, sort by PID or enter CONTROL. Repeat a sort key to reverse it and retain the selected service |
 | CONTROL | `S`, `s`, `r` | Enable and start, stop or restart the selected service |
 | CONTROL | `a`, `d`, `D`, `R` | Enable, disable, disable and stop, or restore saved state |
 | CONTROL | `p`, `t`, `l` | Query the process's listening ports, test its proxy or follow its logs |
 | CONTROL | `e`, `E`, `f` | Edit the service config, edit svcctl's config or enter JUMP |
 
-To suspend a background job temporarily, select it, press `c`, then `D`. Lowercase `d` changes the enabled setting and leaves a running process alone. Before `S`, `s`, `a`, `d` or `D`, svcctl records the enabled setting, running state and plist path in `~/.config/svcctl/restore.json`. A failed save aborts the action. `R` restores the saved state for that domain and label, then removes the record on success. Restart (`r`) leaves the restore record intact. Plist contents and service configuration files are outside the restore point.
+Search accepts Chinese names. Combine space-separated filters, for example `sync domain:user state:running`. Choose `state:running`, `state:error` or `state:disabled` and `domain:user` or `domain:system`. With no matches, use `H` in NORMAL to show unregistered rows or `E` in CONTROL to edit the configuration.
+
+To suspend a background job temporarily, select it, press `c`, then `D`. Lowercase `d` changes the enabled setting and leaves a running process alone. Before `S`, `s`, `a`, `d` or `D`, svcctl records the enabled setting, running state and plist path in `~/.config/svcctl/restore.json`. An unknown state or a failed save stops the action. The detail pane shows the time and state of the latest restore point. `R` checks the source, restores both settings and removes the record only after verifying the result. A newer record is preserved. An idle loaded job already satisfies a stopped target. If a job must run and never starts during verification, the restore point remains available. Restart (`r`) leaves the restore record intact. Plist contents and service configuration files are outside the restore point.
 
 ### Logs and editing
 
-The detail pane reads recent lines from stderr first, then stdout if stderr yields no lines. Press `l` in CONTROL for a live log. The first session opens stderr, requesting the last 200 lines and retaining up to 1,000 lines as new output arrives. `f` switches between the paths in `StandardErrorPath` and `StandardOutPath`. Returning to the list stops the log stream.
+The detail pane reads recent lines from stderr first, then stdout if stderr yields no lines. Press `l` in CONTROL for a live log. The first session opens stderr and falls back to stdout if stderr is missing. It requests the last 200 lines and keeps up to 1,000 lines or 4 MiB of text, whichever comes first. `f` switches between the paths in `StandardErrorPath` and `StandardOutPath`. If the switch fails, the original stream stays active. Scrolling up pauses following and counts new lines. Return to the bottom to resume. Returning to the list stops the stream.
 
 Press `e` to edit the selected service's config in `$EDITOR` (defaults to `vim`, then `nano` if vim is unavailable). The editor runs in the foreground. When it returns after a file change, press `y`, `Y` or `Enter` to restart, or `n`, `N`, `Esc` or `q` to keep the service running. Uppercase `E` opens svcctl's own TOML config and reloads it when you save and exit.
 
@@ -100,11 +105,13 @@ Press `e` to edit the selected service's config in `$EDITOR` (defaults to `vim`,
 | View | Data and interpretation | Controls |
 | --- | --- | --- |
 | Proxy test | Tests the selected process's TCP listeners as SOCKS5 or HTTP proxies. Reports the exit IP from `https://api.ip.sb/ip` and the HTTPS result from `https://www.google.com`, with HTTP status, duration or an error for each request. | `t` or `r` retries. `j/k`, arrow keys, `PageUp/PageDown` and `Home/End` scroll. `q/Esc` returns and cancels outstanding work. |
-| Power | Reads `pmset -g assertions` to identify sleep assertions and their owners. Findings include the corresponding raw lines, followed by available output from `pmset -g sched` and `pmset -g custom`. | `r` refreshes the snapshot. `q/Esc` returns. |
+| Power | Reads `pmset -g assertions` to identify sleep assertions and their owners. Findings include the corresponding raw lines, followed by available output from `pmset -g sched` and `pmset -g custom`. | `r` refreshes the snapshot. `Enter` jumps between a finding and its raw line. Unrecognized output is marked inconclusive. `q/Esc` returns. |
 | Logs | Follows the service's configured stderr or stdout file. | `f` switches files. `q/Esc` returns. |
 | Key reference | Lists keys for each mode and screen in the selected language. | `j/k`, arrows, page keys and `Home/End` scroll. Space advances a page. `q/Esc/?` returns. |
 
-Proxy testing starts with the selected service's live listening ports. If discovery yields none, it uses that service's configured `ports`. If that list is empty, it uses its `proxy` URL. A loopback proxy URL matching a discovered port can supply the protocol and credentials. The results screen masks credentials.
+Both Logs and Power support `j/k`, arrow keys, `PageUp/PageDown` and `Home/End`.
+
+Proxy testing starts with the selected service's live listening ports. If discovery yields none, it uses that service's configured `ports`. If that list is empty, it uses its `proxy` URL. Live probes use IPv4 or IPv6 loopback according to each listener. Specific non-loopback listeners are skipped. A configured proxy URL can supply the protocol and credentials for a matching local endpoint. The results screen masks credentials.
 
 ## Configuration
 
@@ -131,7 +138,7 @@ config_path = "/Users/demo/.config/hysteria/client.yaml"
 | `refresh_interval` | `"2s"` | Interval between background status polls |
 | `log_preview_lines` | `5` | Recent lines shown in the detail pane |
 | `show_unregistered` | `true` | Show services discovered from plists even if they have no config entry |
-| `scan_dirs` | The [three launchd directories](#discovery-and-state) | Directories to scan for plists. Use absolute paths for custom entries |
+| `scan_dirs` | The [three launchd directories](#discovery-and-state) | Directories to scan for plists. Use absolute paths for custom entries. Custom directories belong to the user domain. Changes are blocked if an embedded `/Library/LaunchDaemons/` path previously caused a different classification |
 | `exclude_prefixes` | Prefixes below | Omit unregistered labels with matching prefixes |
 
 The default excluded prefixes are `com.apple.`, `com.google.`, `com.adobe.`, `com.microsoft.`, `com.oracle.`, `com.docker.` and `homebrew.mxcl.`. An empty or omitted `scan_dirs` or `exclude_prefixes` array selects its defaults. To include a particular Homebrew service, register its label explicitly. The `H` key changes visibility after filtering.
@@ -142,9 +149,9 @@ The default excluded prefixes are `com.apple.`, `com.google.`, `com.adobe.`, `co
 | `display`, `description` | Override the name derived from the final label component and the description detected from the service |
 | `ports` | Expected ports for display and for proxy tests when live listeners are unavailable |
 | `proxy` | Optional proxy URL for `--selftest` and the interactive test's fallback |
-| `config_path` | Absolute path opened by `e`. Otherwise svcctl checks program arguments such as `-c` and `--config` |
+| `config_path` | Absolute path opened by `e`. Otherwise svcctl checks `-c`, `-config`, `--config` and `--config=`. Relative arguments require an absolute `WorkingDirectory` |
 
-Config changes saved with CONTROL → `E` take effect on return to the TUI. Restart svcctl after editing the file from another application.
+Config changes saved with CONTROL → `E` take effect on return to the TUI. A failed reload keeps the previous configuration. Restart svcctl after editing the file from another application. Set a positive refresh interval, a unique nonblank label per service and ports from 1 to 65535. Unknown keys and intervals below one second produce warnings.
 
 ## Commands and troubleshooting
 
@@ -153,15 +160,18 @@ Config changes saved with CONTROL → `E` take effect on return to the TUI. Rest
 | `svcctl` | Open the service list |
 | `svcctl --init` | Create an initial config from the current user's LaunchAgents. An existing file is preserved |
 | `svcctl --selftest` | Print service status, port and process details. Services with a configured `proxy` also make a curl request to Google |
+| `svcctl --selftest --offline` | Check configuration, local status, ports and processes. List skipped proxy requests |
 | `svcctl --power` | Print sleep diagnostics and the raw pmset snapshot |
-| `svcctl --version` / `-v` | Print `svcctl v0.2.0` for this release |
+| `svcctl --version` / `-v` | Print `svcctl v0.2.1` for this source version |
 | `svcctl --help` / `-h` | List command-line options |
+
+Exit codes are `0` for success, `1` for command errors and `2` for invalid, conflicting or extra arguments. Argument validation precedes configuration access. Self-test reports `enabled=unknown` on query failure, keeps errors with their service and skips unresolved targets.
 
 | Symptom | Where to look |
 | --- | --- |
 | A service is absent or shows `⚠` | Check its plist directory and `Label`. Review prefix exclusions and the `H` toggle. A warning icon means the configured label has no matching plist. |
 | The state is unknown | Query launchd directly with `launchctl print "gui/$(id -u)/<label>"` or, for a system daemon, `launchctl print "system/<label>"`. Replace `<label>` with the actual label. |
-| Logs report `no log path` | The initial log view opens stderr. Check `StandardErrorPath` and access to the file, then check `StandardOutPath` for the alternate stream. |
+| Logs report `no log path` | Check `StandardErrorPath` and `StandardOutPath`. At least one log file must exist and be readable. |
 | A port is open but the proxy check fails | A TCP listener can be an ordinary application server. Check the selected service's proxy protocol, upstream connection and the two test sites in the result view. |
 | The editor reports `no config_path` | Supply the service config's absolute path in its TOML entry, or check the config argument in its plist. |
 
@@ -197,6 +207,12 @@ The expected artifact is an arm64 Mach-O executable. Service-control tests use a
 | [internal/probe](internal/probe), [internal/logtail](internal/logtail), [internal/power](internal/power) | Query ports and metrics, test proxies, follow logs and collect pmset output |
 | [internal/ui](internal/ui), [internal/buildinfo](internal/buildinfo) | Terminal screens, key handling and version display |
 | [docs/images](docs/images) | README images and their demo-data provenance |
+
+## Changes in v0.2.1
+
+- Services are identified by domain and label. State changes use fresh readings and verified recovery, with locks to coordinate multiple instances.
+- Long lists keep the selection visible. JUMP supports combined filters, logs support scrollback and power findings link to their raw lines.
+- Self-test shares queries per domain and offers offline mode. Proxy tests preserve listener address families. Stale process data clears when a PID changes or exits.
 
 ## Changes in v0.2.0
 
