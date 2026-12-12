@@ -101,7 +101,7 @@ func describeService(ctx context.Context, s *discover.Service, st *launchd.Statu
 		} else {
 			fmt.Fprintln(&b, "  ports: ", ports)
 		}
-		m, err := probe.Metrics(st.PID)
+		m, err := probe.MetricsContext(ctx, st.PID)
 		if err != nil {
 			fmt.Fprintln(&b, "  proc:   ERR", err)
 		} else {
