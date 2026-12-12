@@ -27,9 +27,9 @@ func (a *App) cmdCurlTest() tea.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	a.proxyCancel = cancel
 	// Snapshot the selection: asynchronous results must stay with this service.
-	key, label, runID := a.proxyServiceKey, s.Label, a.proxyRunID
+	key, label, runID, version := a.proxyServiceKey, s.Label, a.proxyRunID, a.configVersion
 	pid := 0
-	if st := a.statuses[s.Label]; st != nil {
+	if st := a.statuses[serviceKey(s)]; st != nil {
 		pid = st.PID
 	}
 	configuredPorts, configuredProxy := append([]int(nil), s.Ports...), s.Proxy
@@ -37,7 +37,7 @@ func (a *App) cmdCurlTest() tea.Cmd {
 		defer cancel()
 		m := probeServiceProxy(ctx, pid, configuredPorts, configuredProxy,
 			func(pid int) ([]int, error) { return probe.PortsContext(ctx, pid) }, probe.TestProxy)
-		m.runID, m.key, m.label = runID, key, label
+		m.runID, m.key, m.label, m.version, m.pid = runID, key, label, version, pid
 		return m
 	}
 }

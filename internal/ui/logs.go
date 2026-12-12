@@ -83,3 +83,49 @@ func (a *App) renderLogs() string {
 	hint := styleStatusBar.Render(a.tr("[f] 切换标准输出/错误日志   [q/Esc] 返回", "[f] toggle stdout/stderr   [q/Esc] back"))
 	return a.renderFrame(title + "\n\n" + body + "\n" + hint)
 }
+
+type logState struct {
+	// per-service ctx for log streaming
+	logCtx    context.Context
+	logCancel context.CancelFunc
+	logBuf    []string
+	logCap    int
+	logSource string // "stdout" or "stderr"
+	logCh     <-chan string
+}
+
+type logMessage interface{ applyLog(*App) tea.Cmd }
+type logLineMsg struct {
+	label string
+	line  string
+}
+
+type logStreamClosedMsg struct {
+	label string
+}
+
+func (m logLineMsg) applyLog(a *App) tea.Cmd {
+	a.logBuf = append(a.logBuf, m.line)
+	if len(a.logBuf) > a.logCap {
+		a.logBuf = a.logBuf[len(a.logBuf)-a.logCap:]
+	}
+	return readLogLine(m.label, a.logCh)
+
+}
+func (m logStreamClosedMsg) applyLog(a *App) tea.Cmd { return nil }
+func (a *App) handleLogsKey(m tea.KeyMsg) tea.Cmd {
+	switch m.String() {
+	case "q", "esc":
+		a.exitLogs()
+		return nil
+	case "f":
+		if a.logSource == "stderr" {
+			a.logSource = "stdout"
+		} else {
+			a.logSource = "stderr"
+		}
+		return a.enterLogs()
+	}
+	return nil
+
+}

@@ -72,22 +72,22 @@ func TestPortProbeFeedbackCoversPendingEmptyAndSuccess(t *testing.T) {
 	runID := app.portProbeRunID
 
 	_, _ = app.Update(portsMsg{
-		runID: runID, label: "Hysteria", display: "Hysteria", pid: 123,
+		runID: runID, key: "user/Hysteria", label: "Hysteria", display: "Hysteria", pid: 123,
 	})
 	assert.False(t, app.toastPending)
 	assert.True(t, app.toastErr)
 	assert.Contains(t, app.toast, "未发现 Hysteria 的 TCP 监听端口")
-	ports, ok := app.portsByLabel["Hysteria"]
+	ports, ok := app.portsByKey["user/Hysteria"]
 	require.True(t, ok, "an empty result must be retained and rendered, not silently discarded")
 	assert.Empty(t, ports)
 
 	app.portProbeRunID++
 	_, _ = app.Update(portsMsg{
-		runID: app.portProbeRunID, label: "Hysteria", display: "Hysteria", pid: 123, ports: []int{11802},
+		runID: app.portProbeRunID, key: "user/Hysteria", label: "Hysteria", display: "Hysteria", pid: 123, ports: []int{11802},
 	})
 	assert.False(t, app.toastErr)
 	assert.True(t, strings.Contains(app.toast, "11802"))
-	assert.Equal(t, []int{11802}, app.portsByLabel["Hysteria"])
+	assert.Equal(t, []int{11802}, app.portsByKey["user/Hysteria"])
 }
 
 func TestPortProbeWithoutPIDExplainsWhyItCannotRun(t *testing.T) {
