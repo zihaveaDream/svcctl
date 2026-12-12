@@ -141,3 +141,25 @@ func TestSameLabelSeparateDomains(t *testing.T) {
 		require.Equal(t, 101+int(s.Target.Domain), batch.statuses[s.Target.Key()].PID)
 	}
 }
+
+func TestBatchedNavigationHonorsVisibilityAndDebouncesOnce(t *testing.T) {
+	a := testModeApp(t, launchd.NewFake(), modeService{label: "Alpha"}, modeService{label: "Hidden"}, modeService{label: "Beta"}, modeService{label: "Last"})
+	a.services[1].Registered = false
+	a.showUnregistered = false
+	a.clampSelectionToVisible()
+	a.keyMode = KeyModeControl
+	key := func(value string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(value)} }
+	_, cmd := a.Update(key("jj"))
+	require.Equal(t, "Last", a.current().Label)
+	require.NotNil(t, cmd)
+	require.Equal(t, uint64(1), a.detailID)
+	a.Update(key("jjkkj"))
+	require.Equal(t, "Beta", a.current().Label)
+	a.Update(key("ks"))
+	require.Equal(t, "Beta", a.current().Label)
+	require.Nil(t, a.serviceOperation)
+	paste := key("kk")
+	paste.Paste = true
+	a.Update(paste)
+	require.Equal(t, "Beta", a.current().Label)
+}
