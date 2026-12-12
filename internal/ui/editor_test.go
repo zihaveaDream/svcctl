@@ -14,6 +14,7 @@ func TestEditDecisionIsBoundToFileAndTarget(t *testing.T) {
 		for _, key := range []tea.KeyMsg{runeKey('y'), runeKey('Y'), {Type: tea.KeyEnter}, runeKey('n'), runeKey('N'), runeKey('q'), {Type: tea.KeyEsc}} {
 			f := launchd.NewFake()
 			a := testModeApp(t, f, modeService{label: "Alpha"})
+			sourceFixture(t, a)
 			a.cfg.Language = lang
 			a.current().ConfigPath = "/demo/config.toml"
 			m := editorDoneMsg{key: serviceKey(a.current()), target: targetServiceConfig, path: a.current().ConfigPath, wasModified: true}

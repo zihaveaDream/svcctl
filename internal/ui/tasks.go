@@ -36,9 +36,7 @@ func (a *App) Close() {
 	a.cancelPortProbe()
 	a.cancelProxyTest()
 
-	if a.mode == ModePower {
-		a.handlePowerKey(tea.KeyMsg{Type: tea.KeyEsc})
-	}
+	a.cancelPower()
 	a.exitLogs()
 	a.jobs.active.Wait()
 }

@@ -31,6 +31,7 @@ func TestControlMode_RunsServiceControlKeys(t *testing.T) {
 	fake := launchd.NewFake()
 	app := testModeApp(t, fake, modeService{label: "SafariAgent", pid: 101})
 
+	sourceFixture(t, app)
 	_, cmd := app.handleMainKey(runeKey('c'))
 	require.Nil(t, cmd)
 	require.Equal(t, KeyModeControl, app.keyMode)
@@ -39,7 +40,7 @@ func TestControlMode_RunsServiceControlKeys(t *testing.T) {
 	require.NotNil(t, cmd)
 	_ = cmd()
 
-	assert.Equal(t, []string{"user/SafariAgent /tmp/SafariAgent.plist"}, fake.StartLog)
+	assert.Equal(t, []string{"user/SafariAgent " + app.current().PlistPath}, fake.StartLog)
 }
 
 func TestJumpMode_CyclesByInitial(t *testing.T) {
@@ -152,8 +153,8 @@ func testModeApp(t *testing.T, fake *launchd.FakeController, specs ...modeServic
 			Label:   s.Label,
 			Target:  s.Target.WithDefaultLabel(s.Label),
 			State:   launchd.StateStopped,
-			Enabled: true,
-			PID:     specs[i].pid,
+			Enabled: true, EnabledKnown: true,
+			PID: specs[i].pid,
 		}
 		fake.Set(s.Label, st)
 		app.statuses[serviceKey(s)] = st

@@ -14,6 +14,7 @@ func TestServiceOperationShowsProgressDeduplicatesAndRefreshes(t *testing.T) {
 	fake := launchd.NewFake()
 	app := testModeApp(t, fake, modeService{label: "Hysteria", pid: 123})
 	app.cfg.Language = "zh"
+	sourceFixture(t, app)
 	app.keyMode = KeyModeControl
 
 	_, cmd := app.handleMainKey(runeKey('s'))
@@ -35,7 +36,7 @@ func TestServiceOperationShowsProgressDeduplicatesAndRefreshes(t *testing.T) {
 	require.NotNil(t, followup, "completion schedules toast expiry and a targeted status refresh")
 	assert.Nil(t, app.serviceOperation)
 	assert.False(t, app.toastPending)
-	assert.Equal(t, "stopped Hysteria", app.toast)
+	assert.Equal(t, "已停止 Hysteria", app.toast)
 
 	record, found, err := app.restoreStore.Get(launchd.UserTarget("Hysteria"))
 	require.NoError(t, err)

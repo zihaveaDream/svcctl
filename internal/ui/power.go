@@ -165,13 +165,13 @@ func (a *App) fetchPowerSnapshot() tea.Cmd {
 	if capture == nil {
 		capture = power.CaptureContext
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.ctx)
 	a.powerCancel = cancel
-	return func() tea.Msg {
+	return a.jobs.command(func() tea.Msg {
 		defer cancel()
 		snapshot, err := capture(ctx)
 		return powerSnapshotMsg{runID: id, snapshot: snapshot, err: err}
-	}
+	})
 }
 
 func (a *App) acceptPower(m powerSnapshotMsg) tea.Cmd {

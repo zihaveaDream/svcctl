@@ -54,6 +54,8 @@ type proxyTestMsg struct {
 }
 
 type serviceOperationMsg struct {
+	sample
+	change changeResult
 	runID  uint64
 	key    string
 	label  string

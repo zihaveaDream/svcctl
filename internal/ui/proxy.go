@@ -25,7 +25,7 @@ func (a *App) cmdCurlTest() tea.Cmd {
 	a.proxyPorts, a.proxyNote, a.proxyOffset = nil, "", 0
 	a.proxyTesting = true
 	delete(a.lastProxy, a.proxyServiceKey)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
 	a.proxyCancel = cancel
 	// Snapshot the selection: asynchronous results must stay with this service.
 	key, label, runID, version := a.proxyServiceKey, s.Label, a.proxyRunID, a.configVersion
@@ -34,13 +34,13 @@ func (a *App) cmdCurlTest() tea.Cmd {
 		pid = st.PID
 	}
 	configuredPorts, configuredProxy := append([]int(nil), s.Ports...), s.Proxy
-	return func() tea.Msg {
+	return a.jobs.command(func() tea.Msg {
 		defer cancel()
 		m := probeServiceProxy(ctx, pid, configuredPorts, configuredProxy,
 			func(pid int) (probe.Listeners, error) { return probe.ListenersContext(ctx, pid) }, probe.TestProxy)
 		m.runID, m.key, m.label, m.version, m.pid = runID, key, label, version, pid
 		return m
-	}
+	})
 }
 
 // Live listeners take precedence over optional metadata in svcctl config.
