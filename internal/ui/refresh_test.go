@@ -126,3 +126,23 @@ func TestOldSingleQueryAndPIDMessagesAreIgnored(t *testing.T) {
 	a.Update(oldPort)
 	require.Empty(t, a.portsByKey)
 }
+
+func TestSelectedPreviewCachedUntilRotationAndShutdown(t *testing.T) {
+	a := testModeApp(t, launchd.NewFake(), modeService{label: "Alpha"})
+	path := filepath.Join(t.TempDir(), "stderr")
+	a.current().StderrLog = path
+	require.NoError(t, os.WriteFile(path, []byte("first\n"), 0600))
+	a.Update(a.readSummary()())
+	a.Update(a.fetchMetricsAndPreview()())
+	first := a.caches["user/Alpha"]
+	require.Equal(t, []string{"first"}, first.lines)
+	a.Update(a.fetchMetricsAndPreview()())
+	require.Same(t, first.info, a.caches["user/Alpha"].info)
+	require.NoError(t, os.Rename(path, path+".old"))
+	require.NoError(t, os.WriteFile(path, []byte("later\n"), 0600))
+	a.Update(a.fetchMetricsAndPreview()())
+	require.Equal(t, []string{"later"}, a.previewByKey["user/Alpha"])
+	late := a.fetchMetricsAndPreview()
+	a.Close()
+	require.Nil(t, late())
+}

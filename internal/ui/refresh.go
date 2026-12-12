@@ -203,6 +203,7 @@ func (a *App) acceptConfig(m configReloadedMsg) tea.Cmd {
 	clear(a.statusUpdatedAt)
 	clear(a.metricsByKey)
 	clear(a.portsByKey)
+	clear(a.caches)
 	clear(a.previewByKey)
 	clear(a.lastProxy)
 	a.clearDetails()
