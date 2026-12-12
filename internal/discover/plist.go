@@ -42,6 +42,15 @@ func ParsePlist(path string) (*Plist, error) {
 	var raw rawPlist
 	dec := plist.NewDecoder(f)
 	if err := dec.Decode(&raw); err != nil {
+		// A type mismatch can abort before the decoder reaches Label. Decode
+		// just the identity from the same open file so a broken second source
+		// still blocks changes to an otherwise valid service.
+		var identity struct {
+			Label string `plist:"Label"`
+		}
+		if _, seekErr := f.Seek(0, 0); seekErr == nil && plist.NewDecoder(f).Decode(&identity) == nil && strings.TrimSpace(identity.Label) != "" {
+			return &Plist{Source: path, Label: identity.Label}, fmt.Errorf("decode %s (%s): %w", path, identity.Label, err)
+		}
 		return nil, fmt.Errorf("decode %s: %w", path, err)
 	}
 	if strings.TrimSpace(raw.Label) == "" {
@@ -96,11 +105,8 @@ func resolveConfigPath(program, dir string, args []string) (string, string) {
 		return "", ""
 	}
 	warn := "cannot infer a configuration file from " + flag + "; set config_path"
-	if flag == "-c" {
-		switch filepath.Base(program) {
-		case "sh", "zsh", "bash", "ksh", "fish", "dash", "python", "python3", "perl", "ruby", "node":
-			return "", warn
-		}
+	if flag == "-c" && commandText(program, args) {
+		return "", warn
 	}
 	if value == "" || strings.ContainsAny(value, ";|&<>$`\r\n") || strings.HasPrefix(value, "~") {
 		return "", warn
@@ -112,4 +118,37 @@ func resolveConfigPath(program, dir string, args []string) (string, string) {
 		return "", warn
 	}
 	return filepath.Join(dir, value), ""
+}
+
+// commandText recognizes interpreter -c arguments even when launchd starts
+// env first. An ambiguous env invocation requires an explicit config_path.
+func commandText(program string, args []string) bool {
+	for filepath.Base(program) == "env" {
+		if len(args) == 0 {
+			return true
+		}
+		arg := args[0]
+		args = args[1:]
+		switch {
+		case arg == "-i" || arg == "-" || arg == "--" || arg == "--ignore-environment":
+			continue
+		case arg == "-u" || arg == "-P" || arg == "-C" || arg == "--unset" || arg == "--chdir":
+			if len(args) == 0 {
+				return true
+			}
+			args = args[1:]
+		case strings.HasPrefix(arg, "-"):
+			return true
+		case strings.Contains(arg, "="):
+			continue
+		default:
+			program = arg
+		}
+	}
+	name := filepath.Base(program)
+	switch name {
+	case "sh", "zsh", "bash", "ksh", "fish", "dash", "csh", "tcsh", "python", "python2", "python3", "perl", "ruby", "node":
+		return true
+	}
+	return strings.HasPrefix(name, "python3.") || strings.HasPrefix(name, "python2.")
 }

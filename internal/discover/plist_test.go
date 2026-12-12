@@ -57,6 +57,11 @@ func TestConfigArgumentPaths(t *testing.T) {
 		{"/bin/sh", "/work", []string{"-c", "/bin/true"}, "", true},
 		{"/bin/zsh", "/work", []string{"-c", "echo hi"}, "", true},
 		{"/usr/bin/python3", "/work", []string{"-c", "print('hi')"}, "", true},
+		{"/usr/bin/env", "/real", []string{"bash", "-c", "/usr/local/bin/sync --task demo"}, "", true},
+		{"/usr/bin/env", "/real", []string{"python3", "-c", "import os.path"}, "", true},
+		{"/usr/bin/env", "/real", []string{"/usr/bin/env", "-i", "VAR=value", "/bin/bash", "-c", "/bin/demo"}, "", true},
+		{"/usr/bin/env", "/real", []string{"-u", "VAR", "python3.12", "-c", "import os.path"}, "", true},
+		{"/usr/bin/env", "/real", []string{"VAR=value", "tool", "-c", "a b.yaml"}, "/real/a b.yaml", false},
 		{"tool", "/work", []string{"-v"}, "", false},
 	} {
 		path, warn := resolveConfigPath(tc.prog, tc.wd, tc.args)
