@@ -3,9 +3,13 @@ package restore
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"svcctl/internal/launchd"
 )
@@ -29,6 +33,7 @@ func (r Record) LaunchdRecord() launchd.RestoreRecord {
 
 type Store struct {
 	Path string
+	ops  *fileOps
 }
 
 func DefaultPath() (string, error) {
@@ -44,16 +49,27 @@ func New(path string) *Store {
 }
 
 func (s *Store) Put(record Record) error {
-	records, err := s.load()
-	if err != nil {
+	if err := validateTarget(record.Target); err != nil {
 		return err
 	}
-	record.SavedAt = time.Now()
-	records[record.Target.Key()] = record
-	return s.save(records)
+	_, err := s.update(func(records map[string]Record) bool {
+		key := record.Target.Key()
+		record.SavedAt = time.Now().UTC()
+		// A second save of identical state still needs its own identity.
+		if previous := records[key].SavedAt; !record.SavedAt.After(previous) {
+			record.SavedAt = previous.Add(time.Nanosecond)
+		}
+		records[key] = record
+		return true
+	})
+	return err
 }
 
+// Get reads a complete snapshot without creating any files or directories.
 func (s *Store) Get(target launchd.Target) (Record, bool, error) {
+	if err := validateTarget(target); err != nil {
+		return Record{}, false, err
+	}
 	records, err := s.load()
 	if err != nil {
 		return Record{}, false, err
@@ -63,15 +79,65 @@ func (s *Store) Get(target launchd.Target) (Record, bool, error) {
 }
 
 func (s *Store) Delete(target launchd.Target) error {
-	records, err := s.load()
-	if err != nil {
+	if err := validateTarget(target); err != nil {
 		return err
 	}
-	delete(records, target.Key())
-	return s.save(records)
+	_, err := s.update(func(records map[string]Record) bool {
+		_, exists := records[target.Key()]
+		delete(records, target.Key())
+		return exists
+	})
+	return err
+}
+
+// DeleteIfUnchanged only removes the exact record read before a restore.
+// A missing or replaced record returns false without rewriting the file.
+func (s *Store) DeleteIfUnchanged(expected Record) (bool, error) {
+	if err := validateTarget(expected.Target); err != nil {
+		return false, err
+	}
+	return s.update(func(records map[string]Record) bool {
+		key := expected.Target.Key()
+		current, ok := records[key]
+		if !ok || current.LaunchdRecord() != expected.LaunchdRecord() || !current.SavedAt.Equal(expected.SavedAt) {
+			return false
+		}
+		delete(records, key)
+		return true
+	})
+}
+
+// Never hold this lock while running launchctl or waiting for authorization.
+func (s *Store) update(change func(map[string]Record) bool) (bool, error) {
+	if s.Path == "" {
+		return false, errors.New("missing restore path")
+	}
+	unlock, err := lockFile(s.Path+".lock", syscall.LOCK_EX)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	records, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	if !change(records) {
+		return false, nil
+	}
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err == nil {
+		err = s.replace(append(data, '\n'))
+	}
+	if err != nil {
+		return false, fmt.Errorf("save %s: %w", s.Path, err)
+	}
+	return true, nil
 }
 
 func (s *Store) load() (map[string]Record, error) {
+	if s.Path == "" {
+		return nil, errors.New("missing restore path")
+	}
 	data, err := os.ReadFile(s.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -79,27 +145,67 @@ func (s *Store) load() (map[string]Record, error) {
 		}
 		return nil, err
 	}
-	if len(data) == 0 {
-		return map[string]Record{}, nil
-	}
-	var records map[string]Record
-	if err := json.Unmarshal(data, &records); err != nil {
-		return nil, err
-	}
-	if records == nil {
-		records = map[string]Record{}
+	records, err := decodeRecords(data)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", s.Path, err)
 	}
 	return records, nil
 }
 
-func (s *Store) save(records map[string]Record) error {
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
-		return err
+func validateTarget(target launchd.Target) error {
+	if target.Domain != launchd.DomainUser && target.Domain != launchd.DomainSystem {
+		return fmt.Errorf("invalid target.Domain %d", target.Domain)
 	}
-	data, err := json.MarshalIndent(records, "", "  ")
-	if err != nil {
-		return err
+	if strings.TrimSpace(target.Label) == "" || !utf8.ValidString(target.Label) {
+		return errors.New("invalid target.Label")
 	}
-	data = append(data, '\n')
-	return os.WriteFile(s.Path, data, 0o600)
+	return nil
+}
+
+func decodeRecords(data []byte) (map[string]Record, error) {
+	// DomainUser and false are valid values. Decode with pointers so a missing
+	// field or JSON null cannot silently become a legitimate restore state.
+	var raw map[string]struct {
+		Target struct {
+			Label  string
+			Domain *launchd.Domain
+		} `json:"target"`
+		PlistPath  *string   `json:"plist_path"`
+		WasEnabled *bool     `json:"was_enabled"`
+		WasRunning *bool     `json:"was_running"`
+		SavedAt    time.Time `json:"saved_at"`
+	}
+	if !utf8.Valid(data) {
+		return nil, errors.New("invalid UTF-8")
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("expected an object, got null")
+	}
+	records := make(map[string]Record, len(raw))
+	for key, r := range raw {
+		switch {
+		case r.Target.Domain == nil:
+			return nil, fmt.Errorf("%s: missing target.Domain", key)
+		case r.PlistPath == nil:
+			return nil, fmt.Errorf("%s: missing plist_path", key)
+		case r.WasEnabled == nil:
+			return nil, fmt.Errorf("%s: missing was_enabled", key)
+		case r.WasRunning == nil:
+			return nil, fmt.Errorf("%s: missing was_running", key)
+		case r.SavedAt.IsZero():
+			return nil, fmt.Errorf("%s: missing saved_at", key)
+		}
+		target := launchd.Target{Label: r.Target.Label, Domain: *r.Target.Domain}
+		if err := validateTarget(target); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		if key != target.Key() {
+			return nil, fmt.Errorf("key %q does not match target %q", key, target.Key())
+		}
+		records[key] = Record{Target: target, PlistPath: *r.PlistPath, WasEnabled: *r.WasEnabled, WasRunning: *r.WasRunning, SavedAt: r.SavedAt}
+	}
+	return records, nil
 }
