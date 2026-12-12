@@ -16,8 +16,15 @@ import (
 
 func (a *App) cmdCurlTest() tea.Cmd {
 	s := a.current()
-	if s == nil || s.Missing || s.LoadError != "" || len(s.Sources) > 1 || s.PlistPath == "" || (a.mode == ModeProxy && serviceKey(s) != a.proxyServiceKey) {
+	if !s.Operable() || (a.mode == ModeProxy && serviceKey(s) != a.proxyServiceKey) {
 		return func() tea.Msg { return toastMsg{text: "no service selected", err: true} }
+	}
+	if a.portProbeKey == serviceKey(s) {
+		a.cancelPortProbe()
+		if a.toastPending && a.serviceOperation == nil {
+			a.toastPending = false
+			a.toast = ""
+		}
 	}
 	a.cancelProxyTest()
 	a.mode = ModeProxy
@@ -54,6 +61,7 @@ func probeServiceProxy(ctx context.Context, pid int, configuredPorts []int, conf
 	if pid > 0 {
 		listeners, err := listenersFn(pid)
 		if err != nil {
+			m.lookupFailed = true
 			m.note = "Port discovery failed: " + err.Error()
 		} else if len(listeners) > 0 {
 			m.ports, m.livePorts = listeners.Ports(), true

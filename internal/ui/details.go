@@ -29,6 +29,7 @@ type summaryMsg struct {
 	err     error
 }
 type detailsState struct {
+	waitingKey          string
 	detailID, summaryID uint64
 	detailCancel        context.CancelFunc
 	summary             summaryMsg
@@ -37,6 +38,7 @@ type detailsState struct {
 }
 
 func (a *App) clearDetails() {
+	a.waitingKey = ""
 	a.detailID++
 	if a.detailCancel != nil {
 		a.detailCancel()
@@ -62,6 +64,7 @@ func (a *App) selectionChanged() tea.Cmd {
 	if s == nil {
 		return nil
 	}
+	a.waitingKey = serviceKey(s)
 	due := detailDue{id: a.detailID, version: a.configVersion, key: serviceKey(s)}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.detailCancel = cancel

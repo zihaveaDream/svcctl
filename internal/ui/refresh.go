@@ -156,7 +156,7 @@ func (a *App) afterStatus() tea.Cmd {
 	if a.sortField == SortPID {
 		a.sortServices()
 	}
-	if a.mode != ModeMain {
+	if a.mode != ModeMain || a.waitingKey != "" && a.waitingKey == serviceKey(a.current()) {
 		return nil
 	}
 	return a.fetchMetricsAndPreview()
