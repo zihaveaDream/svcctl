@@ -1,12 +1,11 @@
 package ui
 
 import (
-	"context"
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"svcctl/internal/discover"
 	"svcctl/internal/logtail"
 )
 
@@ -15,117 +14,175 @@ func (a *App) enterLogs() tea.Cmd {
 	if s == nil {
 		return func() tea.Msg { return toastMsg{text: "no service selected", err: true} }
 	}
-	if a.logSource == "" {
-		a.logSource = "stderr"
-	}
-	path := a.logPath(s, a.logSource)
-	if path == "" {
+	if s.StderrLog == "" && s.StdoutLog == "" {
 		return func() tea.Msg { return toastMsg{text: "no log path", err: true} }
 	}
-
-	if a.logCancel != nil {
-		a.logCancel()
-	}
-	a.logBuf = nil
+	a.exitLogs()
 	a.mode = ModeLogs
-
-	ctx, cancel := context.WithCancel(context.Background())
-	a.logCtx = ctx
-	a.logCancel = cancel
-
-	ch, err := logtail.Start(ctx, path, 200)
-	if err != nil {
-		return func() tea.Msg { return toastMsg{text: "tail: " + err.Error(), err: true} }
+	a.logDisplay, a.logKey = s.Display, serviceKey(s)
+	a.logStdout, a.logStderr = s.StdoutLog, s.StderrLog
+	if s.StderrLog == "" {
+		return a.openLog("stdout", false)
 	}
-	a.logCh = ch
-	return readLogLine(s.Label, ch)
+	return a.openLog("stderr", true)
 }
 
 func (a *App) exitLogs() {
-	if a.logCancel != nil {
-		a.logCancel()
-		a.logCancel = nil
+	if a.pendingLog != nil {
+		a.pendingLog.cancel()
 	}
-	a.logCh = nil
-	a.mode = ModeMain
-	a.logBuf = nil
-}
-
-func (a *App) logPath(s *discover.Service, source string) string {
-	if s == nil {
-		return ""
+	if a.activeLog != nil {
+		a.activeLog.cancel()
 	}
-	if source == "stdout" {
-		return s.StdoutLog
-	}
-	return s.StderrLog
-}
-
-// readLogLine returns a tea.Cmd that reads ONE line from ch and emits logLineMsg.
-// We chain reads in Update so the channel stays drained.
-func readLogLine(label string, ch <-chan string) tea.Cmd {
-	return func() tea.Msg {
-		line, ok := <-ch
-		if !ok {
-			return logStreamClosedMsg{label: label}
-		}
-		return logLineMsg{label: label, line: line}
+	a.pendingLog, a.activeLog = nil, nil
+	a.logErr, a.logKey, a.logDisplay, a.logSource = "", "", "", ""
+	a.logStderr, a.logStdout = "", ""
+	a.clearLogBuffer()
+	if a.mode == ModeLogs {
+		a.mode = ModeMain
 	}
 }
 
-func (a *App) renderLogs() string {
-	s := a.current()
-	title := a.tr("日志", "Logs")
-	if s != nil {
-		title = s.Display + " — " + a.logSource + ".log"
-	}
-	body := strings.Join(a.logBuf, "\n")
-	hint := styleStatusBar.Render(a.tr("[f] 切换标准输出/错误日志   [q/Esc] 返回", "[f] toggle stdout/stderr   [q/Esc] back"))
-	return a.renderFrame(title + "\n\n" + body + "\n" + hint)
-}
+const logByteLimit = 4 << 20
 
 type logState struct {
-	// per-service ctx for log streaming
-	logCtx    context.Context
-	logCancel context.CancelFunc
-	logBuf    []string
-	logCap    int
-	logSource string // "stdout" or "stderr"
-	logCh     <-chan string
+	logWorkers                    *logWorkers
+	logSequence, logRead          uint64
+	activeLog, pendingLog         *logSession
+	logDisplay, logKey, logSource string
+	logStderr, logStdout, logErr  string
+	logBuf                        []string
+	logCap, logBytes, logDropped  int
+	logPaused                     bool
+	logOffset, logNew             int
 }
 
-type logMessage interface{ applyLog(*App) tea.Cmd }
-type logLineMsg struct {
-	label string
-	line  string
+func (a *App) clearLogBuffer() {
+	a.logBuf = nil
+	a.logBytes, a.logDropped = 0, 0
+	a.logPaused = false
+	a.logOffset, a.logNew = 0, 0
 }
 
-type logStreamClosedMsg struct {
-	label string
-}
-
-func (m logLineMsg) applyLog(a *App) tea.Cmd {
-	a.logBuf = append(a.logBuf, m.line)
-	if len(a.logBuf) > a.logCap {
-		a.logBuf = a.logBuf[len(a.logBuf)-a.logCap:]
+func (a *App) appendLog(line string) {
+	a.logBuf = append(a.logBuf, line)
+	a.logBytes += len(line)
+	if a.logPaused {
+		a.logNew++
 	}
-	return readLogLine(m.label, a.logCh)
-
+	for len(a.logBuf) > a.logCap || a.logBytes > logByteLimit {
+		a.logBytes -= len(a.logBuf[0])
+		a.logBuf[0] = ""
+		a.logBuf = a.logBuf[1:]
+		a.logDropped++
+		a.logOffset = max(0, a.logOffset-1)
+	}
 }
-func (m logStreamClosedMsg) applyLog(a *App) tea.Cmd { return nil }
+
+func (a *App) logBodyHeight() int {
+	h := a.height
+	if h <= 0 {
+		h = 24
+	}
+	if a.logErr != "" {
+		h--
+	}
+	return max(1, h-styleApp.GetVerticalFrameSize()-3)
+}
+
+func (a *App) logStart() int {
+	last := max(0, len(a.logBuf)-a.logBodyHeight())
+	if a.logPaused {
+		return min(a.logOffset, last)
+	}
+	return last
+}
+
 func (a *App) handleLogsKey(m tea.KeyMsg) tea.Cmd {
+	offset := a.logStart()
 	switch m.String() {
 	case "q", "esc":
 		a.exitLogs()
 		return nil
+	case "ctrl+c":
+		a.exitLogs()
+		return tea.Quit
 	case "f":
-		if a.logSource == "stderr" {
-			a.logSource = "stdout"
-		} else {
-			a.logSource = "stderr"
+		source := a.logSource
+		if a.pendingLog != nil {
+			source = a.pendingLog.source
 		}
-		return a.enterLogs()
+		if source == "stderr" {
+			return a.openLog("stdout", false)
+		}
+		return a.openLog("stderr", false)
+	case "j", "down":
+		offset++
+	case "k", "up":
+		offset--
+	case "pgdown":
+		offset += a.logBodyHeight()
+	case "pgup":
+		offset -= a.logBodyHeight()
+	case "home":
+		offset = 0
+	case "end":
+		offset = len(a.logBuf)
+	default:
+		return nil
+	}
+	last := max(0, len(a.logBuf)-a.logBodyHeight())
+	a.logOffset = min(max(0, offset), last)
+	a.logPaused = a.logOffset < last
+	if !a.logPaused {
+		a.logNew = 0
 	}
 	return nil
+}
 
+func (a *App) renderLogs() string {
+	width := a.width - styleApp.GetHorizontalFrameSize()
+	if a.width <= 0 {
+		width = 80
+	}
+	width = max(1, width)
+	source := a.logSource
+	if source == "" && a.pendingLog != nil {
+		source = a.pendingLog.source
+	}
+	title := source + " · " + cleanProxyText(a.logDisplay) + " · " + cleanProxyText(a.logKey)
+	status := a.tr("跟随", "Live")
+	if a.activeLog == nil {
+		status = a.tr("未跟随", "Stopped")
+	}
+	if a.logPaused {
+		status = fmt.Sprintf(a.tr("回看 +%d", "Paused +%d"), a.logNew)
+	}
+	if a.logDropped > 0 {
+		status += fmt.Sprintf(a.tr(" · 已淘汰 %d 行", " · dropped %d"), a.logDropped)
+	}
+	if a.pendingLog != nil {
+		status += " · " + a.tr("正在打开 ", "Opening ") + a.pendingLog.source
+	}
+	lines := []string{truncate(title, width), truncate(status, width)}
+	if a.logErr != "" {
+		lines = append(lines, truncate(cleanProxyText(a.logErr), width))
+	}
+	start := a.logStart()
+	for _, raw := range a.logBuf[start:min(len(a.logBuf), start+a.logBodyHeight())] {
+		line := cleanProxyText(raw)
+		if strings.HasSuffix(line, logtail.TruncatedSuffix) {
+			line = a.tr("[已截断] ", "[truncated] ") + strings.TrimSuffix(line, logtail.TruncatedSuffix)
+		}
+		lines = append(lines, truncate(line, width))
+	}
+	for len(lines) < a.height-styleApp.GetVerticalFrameSize()-1 {
+		lines = append(lines, "")
+	}
+	hint := a.tr("f 切源  q/Esc 返回  j/k 翻行  PgUp/PgDn 翻页  Home/End 首尾", "f switch  q/Esc back  j/k scroll  PgUp/PgDn page  Home/End top/bottom")
+	if width < 60 {
+		hint = "f  q/Esc  j/k  Home/End"
+	}
+	lines = append(lines, styleStatusBar.Render(truncate(hint, width-styleStatusBar.GetHorizontalFrameSize())))
+	return a.renderFrame(strings.Join(lines, "\n"))
 }

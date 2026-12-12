@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,5 +73,29 @@ func TestTail_ContextCancelStopsStream(t *testing.T) {
 		case <-deadline:
 			t.Fatal("channel not closed after cancel")
 		}
+	}
+}
+
+func TestTailLongLineContinues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "large.log")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("中", 400000)+"\nnext\n"), 0600))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ch, err := Start(ctx, path, 200)
+	require.NoError(t, err)
+	select {
+	case line, ok := <-ch:
+		require.True(t, ok)
+		require.True(t, strings.HasSuffix(line, "… [truncated]"))
+		require.LessOrEqual(t, len(line), 1<<20)
+		require.True(t, utf8.ValidString(line))
+	case <-ctx.Done():
+		t.Fatal("large line stalled")
+	}
+	select {
+	case line := <-ch:
+		require.Equal(t, "next", line)
+	case <-ctx.Done():
+		t.Fatal("missing line after long input")
 	}
 }
