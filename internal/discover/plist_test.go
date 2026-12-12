@@ -36,3 +36,34 @@ func TestParsePlist_Broken(t *testing.T) {
 	_, err := ParsePlist(filepath.Join("testdata", "broken.plist"))
 	require.Error(t, err)
 }
+
+func TestConfigArgumentPaths(t *testing.T) {
+	for _, tc := range []struct {
+		prog, wd string
+		args     []string
+		path     string
+		warn     bool
+	}{
+		{"tool", "/work", []string{"--config=dir/a b.yaml"}, "/work/dir/a b.yaml", false},
+		{"tool", "/work", []string{"-config", "file.yaml"}, "/work/file.yaml", false},
+		{"tool", "/work", []string{"-c", "/a b.yaml"}, "/a b.yaml", false},
+		{"tool", "/work", []string{"--config", "-d", "--config=/last"}, "/last", false},
+		{"tool", "", []string{"-c", "file.yaml"}, "", true},
+		{"tool", "relative", []string{"--config=foo.json"}, "", true},
+		{"tool", "/work", []string{"-config"}, "", true},
+		{"tool", "/work", []string{"-c", "--next"}, "", true},
+		{"tool", "/work", []string{"--config="}, "", true},
+		{"tool", "/work", []string{"-c", "echo hi; date"}, "", true},
+		{"/bin/sh", "/work", []string{"-c", "/bin/true"}, "", true},
+		{"/bin/zsh", "/work", []string{"-c", "echo hi"}, "", true},
+		{"/usr/bin/python3", "/work", []string{"-c", "print('hi')"}, "", true},
+		{"tool", "/work", []string{"-v"}, "", false},
+	} {
+		path, warn := resolveConfigPath(tc.prog, tc.wd, tc.args)
+		require.Equal(t, tc.path, path, "%v", tc)
+		require.Equal(t, tc.warn, warn != "", "%v", tc)
+		if tc.warn {
+			require.Contains(t, warn, "config_path")
+		}
+	}
+}

@@ -1,10 +1,13 @@
 package discover
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"svcctl/internal/config"
@@ -28,10 +31,13 @@ type Service struct {
 	Target      launchd.Target
 	Registered  bool   // label is present in config.Services
 	Missing     bool   // config entry exists but plist absent
-	LoadError   string // plist parse failed
+	LoadError   string // parsing, source conflict or domain mismatch
 	Sources     []string
 	Ambiguous   bool // registered label matches more than one domain
 	Warning     string
+	sortName    string
+	builtin     *descriptionRule
+	detail      string
 }
 
 // Scan returns all *.plist files in dir, parsed best-effort.
@@ -50,11 +56,10 @@ func Scan(dir string) ([]*Plist, error) {
 		full := filepath.Join(dir, name)
 		p, err := ParsePlist(full)
 		if err != nil {
-			out = append(out, &Plist{
-				Source: full,
-				Label:  "", // unknown
-			})
-			continue
+			if p == nil {
+				p = &Plist{Source: full}
+			}
+			p.LoadError = err.Error()
 		}
 		out = append(out, p)
 	}
@@ -78,77 +83,183 @@ func ScanAll(dirs []string) ([]*Plist, error) {
 	return out, nil
 }
 
-// Merge combines scanned plists with config entries. Config metadata
-// (display/ports/proxy/config_path) overrides plist-derived values.
-// Plist-only entries matching cfg.ExcludePrefixes are dropped; entries
-// explicitly registered in cfg.Services are always kept.
-func Merge(plists []*Plist, cfg *config.Config) []*Service {
-	registered := map[string]bool{}
-	if cfg != nil {
-		for _, c := range cfg.Services {
-			registered[c.Label] = true
+// Load is the common path for startup, reload and self-test. Missing
+// configuration is intentionally handled at startup, never during reload.
+func Load(path string) (*config.Config, []*Service, error) {
+	cfg, err := config.Read(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config %s: %w", path, err)
+	}
+	services, err := ScanConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, services, nil
+}
+
+// ScanConfig appends diagnostics to a freshly read or default configuration.
+func ScanConfig(cfg *config.Config) ([]*Service, error) {
+	ps, err := ScanAll(cfg.ScanDirs)
+	if err != nil {
+		return nil, fmt.Errorf("scan: %w", err)
+	}
+	services := Merge(ps, cfg)
+	// Broken files must be reported even when filtered or missing a label.
+	seen := make(map[string]bool)
+	warn := func(message string) {
+		if message != "" && !seen[message] {
+			cfg.Warnings = append(cfg.Warnings, message)
+			seen[message] = true
 		}
 	}
+	for _, p := range ps {
+		warn(p.LoadError)
+	}
+	for _, s := range services {
+		warn(s.LoadError)
+		warn(s.Warning)
+	}
+	return services, nil
+}
 
-	byLabel := map[string]*Service{}
-
+// Diagnostics lists issues for --init, where there is no config to override
+// a path inferred from an argument.
+func Diagnostics(plists []*Plist) []string {
+	var warnings []string
 	for _, p := range plists {
-		if p.Label == "" {
+		if p.LoadError != "" {
+			warnings = append(warnings, p.LoadError)
+		}
+		if p.Warning != "" {
+			warnings = append(warnings, p.Source+": "+p.Warning)
+		}
+	}
+	return warnings
+}
+
+// Operable requires a single resolved source. A label registered across two
+// domains remains usable because each row has its own unambiguous target.
+func (s *Service) Operable() bool {
+	return s != nil && !s.Missing && s.LoadError == "" && len(s.Sources) <= 1 &&
+		s.PlistPath != "" && s.Label != "" && s.Target.WithDefaultLabel(s.Label).Label == s.Label &&
+		(s.Target.Domain == launchd.DomainUser || s.Target.Domain == launchd.DomainSystem)
+}
+
+// ValidateSource checks the file again under the operation lock.
+func ValidateSource(target launchd.Target, path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("invalid plist path %q", path)
+	}
+	if changedDomain(path) || targetForPlist(target.Label, path) != target {
+		return fmt.Errorf("%s: source domain does not match %s", path, target.Key())
+	}
+	p, err := ParsePlist(path)
+	if err != nil {
+		return err
+	}
+	if p.Label != target.Label {
+		return fmt.Errorf("%s: Label %q does not match %s", path, p.Label, target.Key())
+	}
+	return nil
+}
+
+// Merge groups by complete target. Labels are used only for configuration
+// matching, after checking which domains actually contain each registration.
+func Merge(plists []*Plist, cfg *config.Config) []*Service {
+	var registrations []config.Service
+	if cfg != nil {
+		registrations = cfg.Services
+	}
+	registered := make(map[string]bool, len(registrations))
+	for _, c := range registrations {
+		registered[c.Label] = true
+	}
+	byKey := make(map[string]*Service, len(plists)+len(registrations))
+	out := make([]*Service, 0, len(plists)+len(registrations))
+	for _, p := range plists {
+		isRegistered := registered[p.Label]
+		if p.Label == "" || (!isRegistered && hasExcludedPrefix(p.Label, cfg)) {
 			continue
 		}
-		if !registered[p.Label] && hasExcludedPrefix(p.Label, cfg) {
+		source := p.Source
+		if source != "" {
+			source = filepath.Clean(source)
+		}
+		target := targetForPlist(p.Label, source)
+		key := target.Key()
+		if s := byKey[key]; s != nil {
+			if !slices.Contains(s.Sources, source) {
+				s.Sources = append(s.Sources, source)
+			}
 			continue
 		}
 		s := &Service{
-			Label:       p.Label,
-			Display:     autoDisplay(p.Label),
-			Description: describeService(p.Label, p.Program, p.Source),
-			Program:     p.Program,
-			Args:        p.Args,
-			WorkDir:     p.WorkDir,
-			StdoutLog:   p.StdoutLog,
-			StderrLog:   p.StderrLog,
-			ConfigPath:  p.ConfigPath,
-			PlistPath:   p.Source,
-			Target:      targetForPlist(p.Label, p.Source),
+			Label: p.Label, Display: autoDisplay(p.Label), Program: p.Program, Args: p.Args,
+			WorkDir: p.WorkDir, StdoutLog: p.StdoutLog, StderrLog: p.StderrLog,
+			ConfigPath: p.ConfigPath, PlistPath: source, Target: target, LoadError: p.LoadError,
+			Registered: isRegistered,
 		}
-		byLabel[p.Label] = s
-	}
-
-	if cfg != nil {
-		for _, c := range cfg.Services {
-			s, ok := byLabel[c.Label]
-			if !ok {
-				s = &Service{Label: c.Label, Missing: true, Target: launchd.UserTarget(c.Label)}
-				byLabel[c.Label] = s
-			}
-			if c.Display != "" {
-				s.Display = c.Display
-			} else if s.Display == "" {
-				s.Display = autoDisplay(c.Label)
-			}
-			if c.Description != "" {
-				s.Description = c.Description
-			}
-			if len(c.Ports) > 0 {
-				s.Ports = c.Ports
-			}
-			if c.Proxy != "" {
-				s.Proxy = c.Proxy
-			}
-			if c.ConfigPath != "" {
-				s.ConfigPath = c.ConfigPath
+		if source != "" {
+			s.Sources = []string{source}
+			if changedDomain(source) {
+				s.LoadError = source + ": custom directory now maps to the user domain; changes blocked"
 			}
 		}
-	}
-
-	out := make([]*Service, 0, len(byLabel))
-	for _, s := range byLabel {
-		s.Registered = registered[s.Label]
+		if p.Warning != "" {
+			s.Warning = source + ": " + p.Warning
+		}
+		byKey[key] = s
 		out = append(out, s)
 	}
-	// Stable order: alphabetical by display
-	sortByDisplay(out)
+
+	for _, c := range registrations {
+		user, system := byKey[launchd.UserTarget(c.Label).Key()], byKey[launchd.SystemTarget(c.Label).Key()]
+		if user != nil && system != nil {
+			for _, s := range []*Service{user, system} {
+				s.Ambiguous = true
+				s.Warning = strings.TrimSpace(s.Warning + " " + s.Target.Key() + ": multiple domains match this registration; overrides ignored")
+			}
+			continue
+		}
+		s := user
+		if s == nil {
+			s = system
+		}
+		if s == nil {
+			s = &Service{Label: c.Label, Display: autoDisplay(c.Label), Missing: true, Registered: true, Target: launchd.UserTarget(c.Label)}
+			out = append(out, s)
+		}
+		if c.Display != "" {
+			s.Display = c.Display
+		}
+		s.Description = c.Description
+		s.Ports = c.Ports
+		s.Proxy = c.Proxy
+		if c.ConfigPath != "" {
+			s.ConfigPath, s.Warning = c.ConfigPath, ""
+		}
+	}
+
+	for _, s := range out {
+		if len(s.Sources) > 1 {
+			slices.Sort(s.Sources)
+			// Do not leak the metadata of whichever conflicting file came first.
+			*s = Service{Label: s.Label, Display: s.Display, Target: s.Target, Registered: s.Registered,
+				Sources: s.Sources, Ambiguous: s.Ambiguous, Warning: s.Warning,
+				LoadError: fmt.Sprintf("%s: conflicting sources: %s", s.Target.Key(), strings.Join(s.Sources, ", "))}
+		}
+		if s.Description == "" && !s.Missing && s.LoadError == "" {
+			s.builtin, s.detail = descriptionFor(s)
+			s.Description = s.DescriptionFor("zh")
+		}
+		s.sortName = strings.ToLower(s.Display)
+	}
+	slices.SortFunc(out, func(a, b *Service) int {
+		if n := cmp.Compare(a.sortName, b.sortName); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.Target.Key(), b.Target.Key())
+	})
 	return out
 }
 
@@ -165,16 +276,12 @@ func hasExcludedPrefix(label string, cfg *config.Config) bool {
 }
 
 func targetForPlist(label, path string) launchd.Target {
-	if strings.Contains(path, "/Library/LaunchDaemons/") {
+	if path != "" && filepath.Dir(path) == "/Library/LaunchDaemons" {
 		return launchd.SystemTarget(label)
 	}
 	return launchd.UserTarget(label)
 }
 
-func sortByDisplay(svcs []*Service) {
-	for i := 1; i < len(svcs); i++ {
-		for j := i; j > 0 && strings.ToLower(svcs[j].Display) < strings.ToLower(svcs[j-1].Display); j-- {
-			svcs[j], svcs[j-1] = svcs[j-1], svcs[j]
-		}
-	}
+func changedDomain(path string) bool {
+	return strings.Contains(path, "/Library/LaunchDaemons/") && filepath.Dir(path) != "/Library/LaunchDaemons"
 }
