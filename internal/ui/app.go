@@ -27,6 +27,7 @@ const (
 )
 
 type App struct {
+	confirmation      editorDoneMsg
 	cfg               *config.Config
 	cfgPath           string
 	controller        launchd.Controller
@@ -216,6 +217,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch m.String() {
 			case "y", "Y", "enter":
 				a.mode = ModeMain
+				if !a.editMatches(a.confirmation) {
+					return a, a.staleEdit()
+				}
 				return a, a.cmdRestart()
 			case "n", "N", "esc", "q":
 				a.mode = ModeMain
@@ -357,6 +361,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case logMessage:
 		return a, m.applyLog(a)
+	case editorReadyMsg:
+		if m.target == targetServiceConfig && !a.editMatches(m.editorDoneMsg) {
+			return a, a.staleEdit()
+		}
+		return a, m.open()
 	case editorDoneMsg:
 		if m.err != nil {
 			return a, func() tea.Msg { return toastMsg{text: m.err.Error(), err: true} }
@@ -367,6 +376,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.target == targetSvcctlConfig {
 			return a, reloadConfigCmd(a.cfgPath)
 		}
+		if !a.editMatches(m) {
+			return a, a.staleEdit()
+		}
+		a.confirmation = m
 		a.mode = ModeConfirm
 		return a, nil
 	}
@@ -679,7 +692,7 @@ func (a *App) View() string {
 		return a.renderLogs()
 	}
 	if a.mode == ModeConfirm {
-		return a.renderFrame(a.tr("配置已修改。立即重启服务？[y/N]", "Config changed. Restart service now? [y/N]"))
+		return a.renderConfirmation()
 	}
 	if len(a.services) == 0 {
 		return a.renderFrame(a.tr("未找到服务。请将 *.plist 放入 ~/Library/LaunchAgents，或检查 svcctl 配置的 exclude_prefixes。", "No services found. Drop a *.plist into ~/Library/LaunchAgents, or check exclude_prefixes in svcctl config."))
