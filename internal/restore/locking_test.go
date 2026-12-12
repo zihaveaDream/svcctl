@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,4 +154,95 @@ func TestStoreCrossProcess(t *testing.T) {
 	again, err := New(store.Path).LockTarget(held)
 	require.NoError(t, err)
 	again()
+}
+
+// Signal when the operation selects on cancellation while another instance
+// owns the storage lock. The test controls the ordering without sleep.
+type lockWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c lockWaitContext) Done() <-chan struct{} {
+	select {
+	case c.waiting <- struct{}{}:
+	default:
+	}
+	return c.Context.Done()
+}
+
+func TestStoreCancelBlockedMutation(t *testing.T) {
+	for _, op := range []string{"save", "cleanup"} {
+		t.Run(op, func(t *testing.T) {
+			store := New(filepath.Join(t.TempDir(), "restore.json"))
+			target := launchd.UserTarget("alpha")
+			require.NoError(t, store.Put(Record{Target: target, WasRunning: true}))
+			original, ok, err := store.Get(target)
+			require.NoError(t, err)
+			require.True(t, ok)
+			lock, err := os.OpenFile(store.Path+".lock", os.O_RDWR, 0600)
+			require.NoError(t, err)
+			defer lock.Close()
+			require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			waiting := make(chan struct{}, 1)
+			watch := lockWaitContext{ctx, waiting}
+			done := make(chan error, 1)
+			go func() {
+				if op == "save" {
+					done <- store.PutContext(watch, Record{Target: target, WasEnabled: true})
+					return
+				}
+				deleted, err := store.DeleteIfUnchangedContext(watch, original)
+				if deleted {
+					err = fmt.Errorf("deleted on cancellation: %v", err)
+				}
+				done <- err
+			}()
+			select {
+			case <-waiting:
+			case <-time.After(time.Second):
+				t.Error("lock wait did not observe cancellation")
+			}
+			cancel()
+			select {
+			case err = <-done:
+				require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+			case <-time.After(250 * time.Millisecond):
+				t.Error("cancellation blocked behind another instance")
+				require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+				err = <-done
+			}
+			got, ok, readErr := store.Get(target)
+			require.NoError(t, readErr)
+			require.True(t, ok)
+			require.Equal(t, original, got)
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
+}
+
+func TestStoreCancelBeforeRename(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "restore.json"))
+	target := launchd.UserTarget("alpha")
+	require.NoError(t, store.Put(Record{Target: target, WasRunning: true}))
+	original, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ops := defaultFileOps()
+	ops.close = func(f *os.File) error {
+		err := f.Close()
+		cancel()
+		return err
+	}
+	store.ops = &ops
+	require.ErrorIs(t, store.PutContext(ctx, Record{Target: target}), context.Canceled)
+	got, err := os.ReadFile(store.Path)
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+	files, err := os.ReadDir(filepath.Dir(store.Path))
+	require.NoError(t, err)
+	require.Len(t, files, 2)
 }

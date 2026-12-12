@@ -1,12 +1,14 @@
 package restore
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"svcctl/internal/launchd"
 )
@@ -23,7 +25,7 @@ func (s *Store) LockTarget(target launchd.Target) (func(), error) {
 		return nil, err
 	}
 	name := fmt.Sprintf("%s.%x.lock", s.Path, sha256.Sum256([]byte(target.Key())))
-	unlock, err := lockFile(name, syscall.LOCK_EX|syscall.LOCK_NB)
+	unlock, err := lockFile(context.Background(), name, false)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return nil, fmt.Errorf("%s: %w", target.Key(), ErrTargetBusy)
 	}
@@ -32,7 +34,10 @@ func (s *Store) LockTarget(target launchd.Target) (func(), error) {
 
 // Never remove a lock file. All contenders must lock the same inode even
 // while the JSON file is atomically replaced. Closing releases flock.
-func lockFile(path string, flags int) (func(), error) {
+func lockFile(ctx context.Context, path string, wait bool) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
@@ -41,9 +46,22 @@ func lockFile(path string, flags int) (func(), error) {
 		return nil, err
 	}
 	for {
-		err = syscall.Flock(int(f.Fd()), flags)
-		if !errors.Is(err, syscall.EINTR) {
+		if err = ctx.Err(); err != nil {
 			break
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if !wait || !errors.Is(err, syscall.EWOULDBLOCK) {
+			break
+		}
+		// A blocking flock cannot be interrupted by context cancellation.
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
 	if err != nil {
