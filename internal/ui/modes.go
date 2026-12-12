@@ -322,6 +322,9 @@ func (a *App) sortLabel() string {
 }
 
 func (a *App) modeGuideText() string {
+	if a.searching {
+		return a.tr("输入名称、标签、state: 或 domain: 条件。Enter 应用，Esc 取消", "Type a name, label, state: or domain: filter. Enter applies, Esc cancels.")
+	}
 	switch a.keyMode {
 	case KeyModeJump:
 		return a.tr("/ 筛选，A-Z 首字母跳转/循环，n 名称排序，p PID 排序，enter 进入 CONTROL，esc/q 返回 NORMAL", "/ filter, A-Z jump/cycle, n sort by name, p sort by PID, enter -> CONTROL, esc/q -> NORMAL")
@@ -333,6 +336,9 @@ func (a *App) modeGuideText() string {
 }
 
 func (a *App) modeKeyHints() []keyHint {
+	if a.searching {
+		return []keyHint{{"Enter", a.tr("应用", "apply")}, {"Esc", a.tr("取消", "cancel")}, {"Backspace", a.tr("删除", "erase")}}
+	}
 	switch a.keyMode {
 	case KeyModeJump:
 		return []keyHint{

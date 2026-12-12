@@ -35,6 +35,7 @@ type App struct {
 	portProbeKey string
 	uncertain    map[string]bool
 
+	editID            uint64
 	confirmation      editorDoneMsg
 	cfg               *config.Config
 	cfgPath           string
@@ -140,6 +141,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = m.Width, m.Height
+		if a.mode == ModeLogs && a.logPaused && a.logStart()+a.logBodyHeight() >= len(a.logBuf) {
+			a.logPaused = false
+			a.logNew = 0
+		}
 		return a, nil
 
 	case tea.KeyMsg:
@@ -172,7 +177,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil
 		}
-		return a.handleKey(m)
+		model, cmd := a.handleKey(m)
+		if a.mode != ModeMain {
+			a.editID++
+		}
+		return model, cmd
 
 	case tickMsg:
 		if m.version != a.configVersion || m.id != a.tickID {
@@ -191,6 +200,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case detailDue:
 		if m.id == a.detailID && m.version == a.configVersion && m.key == serviceKey(a.current()) {
+			a.waitingKey = ""
 			return a, a.fetchMetricsAndPreview()
 		}
 		return a, nil
@@ -207,7 +217,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.portProbeCancel()
 			a.portProbeCancel = nil
 		}
+		a.portProbeKey = ""
 		if m.err != nil {
+			delete(a.portsByKey, m.key)
 			return a, a.setToast(m.err.Error(), true)
 		}
 		a.portsByKey[m.key] = m.ports
@@ -231,6 +243,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.lastProxy[m.key] = m.result
 		if m.livePorts {
 			a.portsByKey[m.key] = m.ports
+		} else if m.pid > 0 && !m.lookupFailed {
+			a.portsByKey[m.key] = []int{}
+		} else {
+			delete(a.portsByKey, m.key)
 		}
 		return a, nil
 
@@ -256,11 +272,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case logMessage:
 		return a, m.applyLog(a)
 	case editorReadyMsg:
+		if a.mode != ModeMain || m.editID != a.editID {
+			return a, nil
+		}
 		if m.target == targetServiceConfig && !a.editMatches(m.editorDoneMsg) {
 			return a, a.staleEdit()
 		}
 		return a, m.open()
 	case editorDoneMsg:
+		if a.mode != ModeMain || m.editID != a.editID {
+			return a, nil
+		}
+		a.editID++
 		if m.err != nil {
 			return a, func() tea.Msg { return toastMsg{text: m.err.Error(), err: true} }
 		}

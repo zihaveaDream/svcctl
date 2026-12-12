@@ -42,15 +42,16 @@ type portsMsg struct {
 }
 
 type proxyTestMsg struct {
-	version   uint64
-	pid       int
-	runID     uint64
-	key       string
-	label     string
-	ports     []int
-	livePorts bool
-	note      string
-	result    *probe.ProxyTestResult
+	lookupFailed bool
+	version      uint64
+	pid          int
+	runID        uint64
+	key          string
+	label        string
+	ports        []int
+	livePorts    bool
+	note         string
+	result       *probe.ProxyTestResult
 }
 
 type serviceOperationMsg struct {

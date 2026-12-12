@@ -4,16 +4,18 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type editorDoneMsg struct {
+	editID      uint64
 	key         string
 	version     uint64
 	display     string
@@ -58,7 +60,8 @@ func (a *App) runEditor(path string, target editorTarget) tea.Cmd {
 	if path == "" {
 		return func() tea.Msg { return toastMsg{text: "no path", err: true} }
 	}
-	m := editorReadyMsg{editorDoneMsg: editorDoneMsg{path: path, target: target, version: a.configVersion}}
+	a.editID++
+	m := editorReadyMsg{editorDoneMsg: editorDoneMsg{editID: a.editID, path: path, target: target, version: a.configVersion}}
 	if s := a.current(); s != nil {
 		m.key, m.display = serviceKey(s), s.Display
 	}
@@ -107,7 +110,7 @@ func (m editorReadyMsg) open() tea.Cmd {
 
 func (a *App) editMatches(m editorDoneMsg) bool {
 	s := a.current()
-	return s != nil && !s.Missing && s.LoadError == "" && m.key == serviceKey(s) && m.version == a.configVersion && m.path != "" && s.ConfigPath == m.path
+	return s.Operable() && m.key == serviceKey(s) && m.version == a.configVersion && m.path != "" && s.ConfigPath == m.path
 }
 func (a *App) staleEdit() tea.Cmd {
 	return a.setToast(a.tr("服务或配置路径已变化，已取消重启", "Service or config path changed. Restart cancelled."), true)
@@ -122,16 +125,33 @@ func (a *App) renderConfirmation() string {
 	if name == "" && a.current() != nil {
 		name = a.current().Display
 	}
-	lines := []string{a.tr("配置已修改", "Config changed"), cleanProxyText(name), cleanProxyText(m.key), cleanProxyText(m.path)}
-	hint := a.tr("y / Y / Enter 重启    n / N / Esc / q 跳过", "y / Y / Enter restart    n / N / Esc / q skip")
-	hint = ansi.Hardwrap(hint, width, true)
-	if a.height > 0 {
-		budget := max(1, a.height-styleApp.GetVerticalFrameSize()-strings.Count(hint, "\n")-1)
-		for i, line := range lines {
-			n := max(1, budget-(len(lines)-i-1))
-			lines[i] = ansi.Hardwrap(truncate(line, n*width), width, true)
-			budget -= 1 + strings.Count(lines[i], "\n")
-		}
+	lines := []string{a.tr("配置已修改", "Config changed"), truncate(cleanProxyText(name), width)}
+	hints := []string{a.tr("y / Y / Enter 重启", "y / Y / Enter restart"), a.tr("n / N / Esc / q 跳过", "n / N / Esc / q skip")}
+	budget := max(2, a.height-styleApp.GetVerticalFrameSize()-len(hints)-len(lines))
+	if a.height <= 0 {
+		budget = 100
 	}
-	return a.renderFrame(strings.Join(lines, "\n") + "\n" + hint)
+	key := strings.Split(ansi.Hardwrap(cleanProxyText(m.key), width, true), "\n")
+	cleanPath := cleanProxyText(m.path)
+	dir, base := filepath.Split(cleanPath)
+	if ansi.StringWidth(cleanPath) > width && ansi.StringWidth(base) <= width {
+		cleanPath = dir + "\n" + base
+	}
+	path := strings.Split(ansi.Hardwrap(cleanPath, width, true), "\n")
+	// Count actual wrapped rows, not bytes or an estimated glyph width. Keep
+	// the domain at the top and the filename at the bottom when space is scarce.
+	bounded := func(rows []string, n int) []string {
+		if len(rows) <= n {
+			return rows
+		}
+		if n == 1 {
+			return []string{truncate(strings.Join(rows, ""), width)}
+		}
+		return append(append(rows[:n-2:n-2], "…"), rows[len(rows)-1])
+	}
+	key = bounded(key, min(len(key), max(1, budget-min(len(path), budget/2))))
+	lines = append(lines, key...)
+	lines = append(lines, bounded(path, budget-len(key))...)
+	lines = append(lines, hints...)
+	return a.renderFrame(strings.Join(lines, "\n"))
 }

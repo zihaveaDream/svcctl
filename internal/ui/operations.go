@@ -135,7 +135,7 @@ func (r *changeResult) execute(ctx context.Context, c launchd.Controller, store 
 			return err
 		}
 		r.step = "cleanup"
-		deleted, err := store.DeleteIfUnchanged(rec)
+		deleted, err := store.DeleteIfUnchangedContext(ctx, rec)
 		if err != nil {
 			return err
 		}
@@ -149,9 +149,13 @@ func (r *changeResult) execute(ctx context.Context, c launchd.Controller, store 
 	if err := discover.ValidateSource(t, path); err != nil {
 		return err
 	}
+	r.step = "preflight"
+	before := launchd.Query(c, t)
+	if err := before.CheckSource(path); err != nil {
+		r.status = before
+		return err
+	}
 	if r.action != restart {
-		r.step = "preflight"
-		before := launchd.Query(c, t)
 		if err := before.Known(); err != nil {
 			r.status = before
 			return err
@@ -160,7 +164,7 @@ func (r *changeResult) execute(ctx context.Context, c launchd.Controller, store 
 			return err
 		}
 		r.step = "save"
-		if err := store.Put(restore.Record{Target: t, PlistPath: path, WasRunning: before.State == launchd.StateRunning, WasEnabled: before.Enabled}); err != nil {
+		if err := store.PutContext(ctx, restore.Record{Target: t, PlistPath: path, WasRunning: before.State == launchd.StateRunning, WasEnabled: before.Enabled}); err != nil {
 			return err
 		}
 		r.saved = true
@@ -205,6 +209,9 @@ func (r *changeResult) execute(ctx context.Context, c launchd.Controller, store 
 	}
 	r.step = "verify"
 	st := r.status
+	if err = st.CheckSource(path); err != nil {
+		return err
+	}
 	if err = st.Known(); err != nil {
 		return err
 	}
