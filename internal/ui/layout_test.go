@@ -201,9 +201,6 @@ func TestMainViewportAcrossWindowSizes(t *testing.T) {
 			for _, mode := range []KeyMode{KeyModeNormal, KeyModeJump, KeyModeControl} {
 				a.keyMode = mode
 				view := a.View()
-				if a.compactMain() {
-					view = a.renderCompactMain()
-				}
 				require.Equal(t, a.height, lipgloss.Height(view), view)
 				require.LessOrEqual(t, lipgloss.Width(view), a.width, view)
 				require.Contains(t, view, "末项服务")
