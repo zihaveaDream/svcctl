@@ -33,3 +33,45 @@ Kernel Assertions: 0x104=USB,MAGICWAKE
 	assert.Contains(t, humans, "阻止空闲睡眠")
 	assert.Contains(t, humans, "反复出现的 DarkWake")
 }
+
+func TestAssertionsDistinguishUnknownInactiveAndActive(t *testing.T) {
+	for _, input := range []string{"", "unrecognized example", "Assertion status system-wide:", "UnknownType 0", "PreventSystemSleep 0\nUnknownType 1", "Kernel Assertions: broken"} {
+		got := AnalyzeAssertions(input)
+		require.Len(t, got, 1)
+		require.Contains(t, got[0].Title, "无法判断", input)
+		require.Contains(t, got[0].TitleEN, "Unknown", input)
+	}
+	for _, input := range []string{"PreventSystemSleep 0\n  PreventUserIdleSystemSleep 0", "Kernel Assertions: 0x0", " UserIsActive 0\nKernel Assertions: 0x0=NONE"} {
+		got := AnalyzeAssertions(input)
+		require.Len(t, got, 1)
+		require.Contains(t, got[0].Title, "无活动", input)
+	}
+	for _, input := range []string{"  PreventSystemSleep 1", "PreventSystemSleep 2", "\tPreventSystemSleep\t1"} {
+		got := AnalyzeAssertions(input)
+		require.Len(t, got, 1)
+		require.Equal(t, SeverityHigh, got[0].Severity)
+		require.Equal(t, input, got[0].Raw)
+	}
+}
+
+func TestProcessNameDoesNotOverrideAssertionType(t *testing.T) {
+	for _, tc := range []struct {
+		process, kind string
+		level         Severity
+	}{
+		{"UURemote", "BackgroundTask", SeverityMedium},
+		{"UURemote", "PreventUserIdleSystemSleep", SeverityHigh},
+		{"coreaudiod", "PreventSystemSleep", SeverityHigh},
+		{"sharingd", "PreventSystemSleep", SeverityHigh},
+		{"powerd", "PreventUserIdleSystemSleep", SeverityHigh},
+	} {
+		line := " pid 42(" + tc.process + "): [0x1] 00:01:00 " + tc.kind + " named: \"display is on\""
+		got := AnalyzeAssertions(line)
+		require.Len(t, got, 1)
+		require.Equal(t, tc.level, got[0].Severity, tc.process)
+		require.Equal(t, line, got[0].Raw)
+		require.Contains(t, got[0].Title, tc.process+" pid 42")
+		require.Contains(t, got[0].Human, tc.kind)
+		require.Contains(t, got[0].HumanEN, tc.kind)
+	}
+}
